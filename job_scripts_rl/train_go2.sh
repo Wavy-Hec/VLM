@@ -22,11 +22,11 @@
 
 echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 
-echo "Activating Jerry's Conda Python Venv"
+echo "Activating conda env 'vlm'"
 
 ### Using conda environment for Python 3.10
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate loco-mujoco-env
+source ~/anaconda3/etc/profile.d/conda.sh
+conda activate vlm
 
 echo "----------------------------------------"
 
@@ -35,11 +35,11 @@ echo "RUN STARTED @ $(date '+%Y-%m-%d %H:%M:%S')"
 echo "----------------------------------------"
 
 echo "Running experiment.py"
-python ~/VLM+RL/vlmrl/rl/train.py\
-    --config-path=/home/chenyuanwang01/VLM+RL/vlmrl/rl/env_configs \
+python /home/hectorlugo02/VLM/vlmrl/rl/train.py \
+    --config-path=/home/hectorlugo02/VLM/vlmrl/rl/env_configs \
     --config-name=go2
 
-echo "Deactivating Jerry's Conda Python Venv"
+echo "Deactivating conda env"
 conda deactivate
 
 echo "RUN DONE @ $(date '+%Y-%m-%d %H:%M:%S')"

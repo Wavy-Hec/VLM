@@ -26,11 +26,11 @@
 
 echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 
-echo "Activating Jerry's Conda Python Venv"
+echo "Activating conda env 'vlm'"
 
 ### Using conda environment for Python 3.10
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate loco-mujoco-env
+source ~/anaconda3/etc/profile.d/conda.sh
+conda activate vlm
 
 echo "----------------------------------------"
 
@@ -39,7 +39,7 @@ echo "RUN STARTED @ $(date '+%Y-%m-%d %H:%M:%S')"
 echo "----------------------------------------"
 
 # Set model path - update <FILL_IN> to the checkpoint date/time subdirectory before submission
-MODEL_PATH="/home/chenyuanwang01/VLM+RL/models/go2/2026-03-06/15-45-06/PPOJax_saved.pkl"
+MODEL_PATH="/home/hectorlugo02/VLM/models/go2/2026-03-06/15-45-06/PPOJax_saved.pkl"
 
 VLM_FREQ=50  # Update VLM prediction every N steps
 
@@ -65,16 +65,16 @@ echo "VLM update frequency: every 50 steps (20 VLM calls per evaluation)"
 echo "----------------------------------------"
 echo "Starting Batch VLM+RL Navigation Evaluation..."
 
-python ~/VLM+RL/vlmrl/vlm/eval_vlmrl_all_scenarios.py \
+python /home/hectorlugo02/VLM/vlmrl/vlm/eval_vlmrl_all_scenarios.py \
     --agent_path "$MODEL_PATH" \
     --vlm_device cuda:0 \
     --output_dir "$OUTPUT_DIR" \
     --n_steps 1000 \
     --vlm_update_freq $VLM_FREQ \
     --seed 0 \
-    --deterministic \
+    --deterministic
 
-echo "Deactivating Jerry's Conda Python Venv"
+echo "Deactivating conda env"
 conda deactivate
 
 echo "RUN DONE @ $(date '+%Y-%m-%d %H:%M:%S')"
