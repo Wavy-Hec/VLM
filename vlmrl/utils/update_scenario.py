@@ -51,48 +51,57 @@ def restore_scenario_include(xml_path: str, original_include: str) -> None:
     with open(xml_path, 'w', encoding='utf-8') as f:
         f.write(new_content)
 
-def create_scenario_xml_copy(go2_xml_path: str, scenario_id: str, suffix: str) -> str:
+def create_scenario_xml_copy(robot_xml_path: str, scenario_id: str, suffix: str) -> str:
     """
-    Write a sibling copy of go2.xml (same directory) with the <include> line
-    already pointing at scenario_id. Never mutates go2.xml.
-    Returns the absolute path of the new file (e.g. go2_pid12345.xml).
+    Write a sibling copy of the robot XML (same directory) with the <include>
+    line already pointing at scenario_id. Never mutates the source file.
+    The copy's filename uses the robot XML's stem as a prefix, e.g.
+    go2.xml -> go2_<suffix>.xml, g1.xml -> g1_<suffix>.xml.
+    Returns the absolute path of the new file.
     Raises FileNotFoundError if the scenario scene_room.xml doesn't exist.
-    Raises ValueError if no active include line is found in go2.xml.
+    Raises ValueError if no active include line is found in the source XML.
     """
-    xml_dir = os.path.dirname(os.path.abspath(go2_xml_path))
+    xml_dir = os.path.dirname(os.path.abspath(robot_xml_path))
     target_path = os.path.join(xml_dir, "scenarios", scenario_id, "scene_room.xml")
     if not os.path.exists(target_path):
         raise FileNotFoundError(f"Scenario XML not found: {target_path}")
 
-    with open(go2_xml_path, 'r', encoding='utf-8') as f:
+    with open(robot_xml_path, 'r', encoding='utf-8') as f:
         content = f.read()
 
     match = INCLUDE_PATTERN.search(content)
     if match is None:
         raise ValueError(
-            f"No active scenario include line found in {go2_xml_path}. "
+            f"No active scenario include line found in {robot_xml_path}. "
             "Expected pattern: <include file=\"./scenarios/.../scene_room.xml\" />"
         )
 
     new_include = f'<include file="./scenarios/{scenario_id}/scene_room.xml" />'
     new_content = INCLUDE_PATTERN.sub(new_include, content, count=1)
 
-    copy_path = os.path.join(xml_dir, f"go2_{suffix}.xml")
+    stem = os.path.splitext(os.path.basename(robot_xml_path))[0]
+    copy_path = os.path.join(xml_dir, f"{stem}_{suffix}.xml")
     with open(copy_path, 'w', encoding='utf-8') as f:
         f.write(new_content)
 
     return copy_path
 
 
+# Canonical robot-entry XML filenames that must never be deleted by
+# remove_scenario_xml_copy. Add new robots here when porting the eval pipeline.
+_PROTECTED_XML_BASENAMES = frozenset({"go2.xml", "g1.xml"})
+
+
 def remove_scenario_xml_copy(copy_path: str) -> None:
     """
     Delete a copy created by create_scenario_xml_copy.
     Silently ignores FileNotFoundError (idempotent).
-    Raises ValueError if copy_path resolves to 'go2.xml' (safety guard).
+    Raises ValueError if copy_path resolves to one of the canonical
+    robot-entry XMLs (safety guard).
     """
     resolved = os.path.abspath(copy_path)
-    if os.path.basename(resolved) == 'go2.xml':
-        raise ValueError(f"Refusing to delete go2.xml: {resolved}")
+    if os.path.basename(resolved) in _PROTECTED_XML_BASENAMES:
+        raise ValueError(f"Refusing to delete canonical robot XML: {resolved}")
     try:
         os.remove(resolved)
     except FileNotFoundError:

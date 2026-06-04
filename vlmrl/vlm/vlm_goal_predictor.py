@@ -5,6 +5,7 @@ Uses Qwen/Qwen3.5-9B
 """
 import json
 import re
+from collections import deque
 
 import numpy as np
 import torch
@@ -151,6 +152,83 @@ SINGLE_PASS_PROMPT_TEMPLATE = (
     "- magnitude = how strong the turn should be\n\n"
     "Important:\n"
     "- If the target is not visible, set target_visible to false.\n"
+    "- If the target is not visible, set object_blocking to false.\n"
+    "- If the target is not visible, still return valid JSON and set bbox_2d to [0, 0, 0, 0].\n\n"
+    "Return only JSON:\n"
+    '{{"target_visible": true or false, "object_blocking": true or false, "heading_change": heading change value between -1 and 1, "bbox_2d": [x1, y1, x2, y2]}}'
+)
+
+# ---------------------------------------------------------------------------
+# History-aware prompts: shown alongside N past frames + current frame (last).
+# Used by HistoryVLMPredictor (two-pass) and SinglePassHistoryVLMPredictor.
+# All decisions are about the CURRENT frame; history is provided only as
+# temporal context (e.g., remember which side the target was last seen on).
+# ---------------------------------------------------------------------------
+SCENE_UNDERSTANDING_PROMPT_HISTORY = (
+    "You are guiding a robot toward the {target}.\n\n"
+    "You will see {n_history} past frame(s) followed by the current frame (the last image).\n"
+    "Use the history to track the {target}'s recent position relative to the robot, "
+    "but answer based on the CURRENT frame (the last image).\n\n"
+    "Determine for the current frame:\n"
+    "1. Is the {target} visible in the current frame?\n"
+    "2. If the {target} is visible, is there any other object between the robot and the {target} that blocks the direct path to it?\n\n"
+    "Important:\n"
+    "- Objects on the floor can block the path.\n"
+    "- Do not ignore low obstacles on the floor.\n"
+    "- A blocking object is any object the robot would likely collide with if it moved directly toward the {target}.\n\n"
+    "Return exactly one JSON object.\n"
+    "Do not output any explanation or extra text.\n"
+    "Example valid outputs:\n"
+    '{{"target_visible": true, "object_blocking": true}}\n'
+    '{{"target_visible": true, "object_blocking": false}}\n'
+    '{{"target_visible": false, "object_blocking": false}}\n'
+)
+
+STOP_PROMPT_HISTORY = (
+    "You are guiding a robot toward the {target}.\n\n"
+    "You will see {n_history} past frame(s) followed by the current frame (the last image).\n"
+    "The {target} is visible in the current frame and the path is clear.\n\n"
+    "Use the history to gauge how the robot has been approaching the {target}, "
+    "but locate the {target} in the CURRENT frame (the last image).\n"
+    "Output its bounding box as [x1, y1, x2, y2] in a 0-1000 coordinate grid (top-left origin).\n\n"
+    "Return only JSON:\n"
+    '{{"bbox_2d": [x1, y1, x2, y2]}}'
+)
+
+STOP_PROMPT_DIRECT_HISTORY = (
+    "You are guiding a robot toward the {target}.\n\n"
+    "You will see {n_history} past frame(s) followed by the current frame (the last image).\n"
+    "The {target} is visible in the current frame and the path is clear.\n\n"
+    "Use the history to estimate how close the robot has been getting to the {target} "
+    "and decide whether the robot should stop now.\n\n"
+    "Definition:\n"
+    "- true = the robot is within about 1 meter of the {target} and should stop\n"
+    "- false = the robot is more than about 1 meter from the {target} and should keep moving\n\n"
+    "Return only JSON:\n"
+    '{{"stop": true or false}}'
+)
+
+SINGLE_PASS_PROMPT_HISTORY = (
+    "You are guiding a robot toward the {target}.\n\n"
+    "You will see {n_history} past frame(s) followed by the current frame (the last image).\n"
+    "Use the history to track the {target}'s recent position and the robot's progress, "
+    "but answer based on the CURRENT frame (the last image).\n\n"
+    "Determine for the current frame:\n"
+    "1. Is the {target} visible?\n"
+    "2. If the {target} is visible, is there any other object between the robot and the {target} that blocks the direct path to it?\n"
+    "3. A normalized heading change in [-1, 1] to steer toward the center of the {target}\n"
+    "4. The 2D bounding box of the {target} as [x1, y1, x2, y2] in a 0-1000 coordinate grid (top-left origin)\n\n"
+    "Important:\n"
+    "- Objects on the floor can block the path.\n"
+    "- Do not ignore low obstacles on the floor.\n"
+    "- A blocking object is any object the robot would likely collide with if it moved directly toward the {target}.\n\n"
+    "Heading definition:\n"
+    "- negative = turn left\n"
+    "- positive = turn right\n"
+    "- 0 = go straight\n"
+    "- magnitude = how strong the turn should be\n\n"
+    "Important:\n"
+    "- If the target is not visible in the current frame, set target_visible to false.\n"
     "- If the target is not visible, set object_blocking to false.\n"
     "- If the target is not visible, still return valid JSON and set bbox_2d to [0, 0, 0, 0].\n\n"
     "Return only JSON:\n"
@@ -306,8 +384,8 @@ class DummyVLMPredictor(VLMGoalPredictor):
 
 class HuggingFaceVLMPredictor(VLMGoalPredictor):
     """
-    Qwen3.5-9B goal predictor.
-    Hard-coded to use Qwen/Qwen3.5-9B (text-only model).
+    Qwen3-VL-8B-Instruct goal predictor.
+    Hard-coded to use Qwen/Qwen3-VL-8B-Instruct.
 
     Optionally loads a LoRA adapter via ``lora_adapter_path``.
     When a LoRA adapter is loaded, the predictor uses the multi-object
@@ -320,10 +398,10 @@ class HuggingFaceVLMPredictor(VLMGoalPredictor):
                  model_type: str = "auto", trust_remote_code: bool = True,
                  lora_adapter_path: Optional[str] = None):
         """
-        Initialize Qwen3.5-9B predictor.
+        Initialize Qwen3-VL-8B-Instruct predictor.
 
         Args:
-            model_path: Ignored (always uses Qwen/Qwen3.5-9B)
+            model_path: Ignored (always uses Qwen/Qwen3-VL-8B-Instruct)
             device: Device to run inference on ('cuda' or 'cpu')
             model_type: Ignored (kept for compatibility)
             trust_remote_code: Whether to trust remote code
@@ -339,20 +417,20 @@ class HuggingFaceVLMPredictor(VLMGoalPredictor):
         self.target_object = "red disk marker"
         self.vlm_time_total = 0.0   # cumulative VLM inference wall time (seconds)
         self.vlm_call_count = 0     # number of predict_goal calls
-        super().__init__(model_path or "Qwen/Qwen3.5-9B", device)
+        super().__init__(model_path or "Qwen/Qwen3-VL-8B-Instruct", device)
 
     def load_model(self, model_path: str):
         """
-        Load Qwen3.5-9B model and tokenizer.
+        Load Qwen3-VL-8B-Instruct model and processor.
 
         Args:
-            model_path: Ignored, using hard-coded Qwen/Qwen3.5-9B
+            model_path: Ignored, using hard-coded Qwen/Qwen3-VL-8B-Instruct
         """
         # Hard-coded model path
-        model_path = "Qwen/Qwen3.5-9B"
+        model_path = "Qwen/Qwen3-VL-8B-Instruct"
         self.model_path = model_path
 
-        print(f"Loading Qwen3.5-9B model: {model_path}")
+        print(f"Loading Qwen3-VL-8B-Instruct model: {model_path}")
 
         try:
             from transformers import AutoProcessor, AutoModelForImageTextToText
@@ -501,7 +579,66 @@ class HuggingFaceVLMPredictor(VLMGoalPredictor):
         if think_match:
             print(f"[VLM Thinking]: {think_match.group(1).strip()}")
             response = response[think_match.end():].strip()
-        
+
+        return response
+
+    def query_model_multi_image(self, images: List[Image.Image], prompt: str) -> str:
+        """Query Qwen3-VL with multiple images followed by a text prompt.
+
+        Images are passed in order; downstream history-aware prompts assume the
+        last image is the current frame and any preceding images are history.
+        """
+        if self.model is None or self.processor is None:
+            raise RuntimeError("Model not loaded. Call load_model() first.")
+
+        from qwen_vl_utils import process_vision_info
+
+        content = [{"type": "image", "image": img} for img in images]
+        content.append({"type": "text", "text": prompt})
+        messages = [{"role": "user", "content": content}]
+
+        text = self.processor.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        image_inputs, video_inputs = process_vision_info(messages)
+
+        inputs = self.processor(
+            text=[text],
+            images=image_inputs,
+            videos=video_inputs,
+            padding=True,
+            return_tensors="pt",
+        )
+
+        if self.device == "cuda" or self.device.startswith("cuda:"):
+            inputs = inputs.to(self.device)
+
+        with torch.no_grad():
+            output_ids = self.model.generate(
+                **inputs,
+                max_new_tokens=512,
+                do_sample=True,
+                temperature=1.0,
+                top_p=0.95,
+                top_k=20,
+                min_p=0.0,
+                repetition_penalty=1.0,
+            )
+
+        generated_ids = [
+            output_ids[len(input_ids):]
+            for input_ids, output_ids in zip(inputs.input_ids, output_ids)
+        ]
+        response = self.processor.batch_decode(
+            generated_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False
+        )[0]
+
+        think_match = re.search(r'(.*?)</think>\n?', response, flags=re.DOTALL)
+        if think_match:
+            print(f"[VLM Thinking]: {think_match.group(1).strip()}")
+            response = response[think_match.end():].strip()
+
         return response
 
     def _parse_scene_response(self, response: str) -> Optional[dict]:
@@ -1052,6 +1189,28 @@ class TwoPassVLMPredictor(HuggingFaceVLMPredictor):
         print(f"WARNING: _parse_stop_direct_response failed to parse: {response[:200]}")
         return None
 
+    # --- Per-pass query hooks ---------------------------------------------
+    # These wrap query_model for each pass. Subclasses (e.g. HistoryVLMPredictor)
+    # override the hooks for individual passes to inject image history without
+    # duplicating the predict_goal control flow.
+    def _query_pass1(self, image: Image.Image, prompt: str) -> str:
+        return self.query_model(image, prompt)
+
+    def _query_pass2(self, image: Image.Image, prompt: str) -> str:
+        return self.query_model(image, prompt)
+
+    def _query_pass3(self, image: Image.Image, prompt: str) -> str:
+        return self.query_model(image, prompt)
+
+    def _format_pass1_prompt(self) -> str:
+        return SCENE_UNDERSTANDING_PROMPT.format(target=self.target_object)
+
+    def _format_pass3_bbox_prompt(self) -> str:
+        return STOP_PROMPT_TEMPLATE.format(target=self.target_object)
+
+    def _format_pass3_direct_prompt(self) -> str:
+        return STOP_PROMPT_DIRECT_TEMPLATE.format(target=self.target_object)
+
     def predict_goal(self, frame: np.ndarray, prompt: Optional[str] = None,
                      current_heading: float = 0.0) -> Dict[str, Any]:
         """
@@ -1074,10 +1233,10 @@ class TwoPassVLMPredictor(HuggingFaceVLMPredictor):
 
         # ---- Pass 1: Scene Understanding (3 samples, majority vote) ----
         t0 = time.time()
-        pass1_prompt = SCENE_UNDERSTANDING_PROMPT.format(target=self.target_object)
+        pass1_prompt = self._format_pass1_prompt()
         pass1_scenes = []
         for i in range(_N_SAMPLES):
-            resp = self.query_model(image, pass1_prompt)
+            resp = self._query_pass1(image, pass1_prompt)
             parsed = self._parse_scene_response(resp)
             print(f"[Pass 1 Sample {i+1}] Response: {resp}")
             print(f"[Pass 1 Sample {i+1}] Parsed: {parsed}")
@@ -1133,7 +1292,7 @@ class TwoPassVLMPredictor(HuggingFaceVLMPredictor):
         t2 = time.time()
         pass2_headings = []
         for i in range(_N_SAMPLES):
-            resp = self.query_model(image, pass2_prompt)
+            resp = self._query_pass2(image, pass2_prompt)
             if self.discrete_heading and scene["object_blocking"]:
                 parsed = self._parse_5way_discrete_response(
                     resp, AVOIDANCE_DISCRETE_MAGNITUDE, AVOIDANCE_DISCRETE_SLIGHT_MAGNITUDE)
@@ -1181,9 +1340,9 @@ class TwoPassVLMPredictor(HuggingFaceVLMPredictor):
             t4 = time.time()
             pass3_stops = []
             if self.direct_stop:
-                pass3_prompt = STOP_PROMPT_DIRECT_TEMPLATE.format(target=self.target_object)
+                pass3_prompt = self._format_pass3_direct_prompt()
                 for i in range(_N_SAMPLES):
-                    resp = self.query_model(image, pass3_prompt)
+                    resp = self._query_pass3(image, pass3_prompt)
                     print(f"[Pass 3 Sample {i+1}] Response: {resp}")
                     stop_flag = self._parse_stop_direct_response(resp)
                     print(f"[Pass 3 Sample {i+1}] Stop: {stop_flag}")
@@ -1193,9 +1352,9 @@ class TwoPassVLMPredictor(HuggingFaceVLMPredictor):
                         print(f"[Pass 3 Sample {i+1}] Parse failed — treating as not stop")
                         pass3_stops.append(False)
             else:
-                pass3_prompt = STOP_PROMPT_TEMPLATE.format(target=self.target_object)
+                pass3_prompt = self._format_pass3_bbox_prompt()
                 for i in range(_N_SAMPLES):
-                    resp = self.query_model(image, pass3_prompt)
+                    resp = self._query_pass3(image, pass3_prompt)
                     print(f"[Pass 3 Sample {i+1}] Response: {resp}")
                     stop_bbox = self._parse_stop_response(resp)
                     print(f"[Pass 3 Sample {i+1}] Bbox: {stop_bbox}")
@@ -1240,6 +1399,729 @@ class TwoPassVLMPredictor(HuggingFaceVLMPredictor):
         print("*" * 50)
         self.previous_goal_heading = absolute_heading
         return goal
+
+
+# ---------------------------------------------------------------------------
+# Search-mode prompt: shown to the VLM with the current frame + N past frames
+# when the target is NOT visible in the current frame. Asks for a discrete
+# rotation command so the robot can actively explore instead of stopping.
+# ---------------------------------------------------------------------------
+SEARCH_PROMPT_TEMPLATE = (
+    "You are guiding a robot that is searching for the {target}.\n\n"
+    "The {target} is NOT currently visible in the most recent frame.\n"
+    "You will see up to {n_history} past frames followed by the current frame (last image).\n"
+    "Use the history to reason about which direction the robot should rotate "
+    "to bring the {target} into view. If the {target} appeared in an earlier "
+    "frame on one side, prefer rotating toward that side.\n\n"
+    "Choose one discrete rotation command:\n"
+    '- "left" = rotate left (strong)\n'
+    '- "slight_left" = rotate slightly left\n'
+    '- "straight" = keep moving forward to see more of the scene\n'
+    '- "slight_right" = rotate slightly right\n'
+    '- "right" = rotate right (strong)\n\n'
+    "Return only JSON:\n"
+    '{{"action": "left" | "slight_left" | "straight" | "slight_right" | "right"}}'
+)
+
+SEARCH_FULL_MAGNITUDE = 0.3        # 0.3 * 45deg = 13.5deg per VLM call
+SEARCH_SLIGHT_MAGNITUDE = 0.1      # 0.1 * 45deg = 4.5deg per VLM call
+SEARCH_VEL_X = 0.3                 # small forward velocity during rotation
+SEARCH_MAX_CUM_ROTATION_RAD = np.pi  # cap net commanded rotation since search started
+
+
+class SearchVLMPredictor(TwoPassVLMPredictor):
+    """
+    VLM predictor with frame-history-driven search behavior.
+
+    Extends TwoPassVLMPredictor. When Pass 1 says the target is visible, behaves
+    identically to TwoPassVLMPredictor (Pass 2 heading + Pass 3 stop check).
+
+    When Pass 1 says the target is NOT visible, instead of stopping this predictor:
+      1. Appends the current frame to a rolling history buffer (deque, maxlen=history_size).
+      2. Issues a multi-image "search" query to Qwen3-VL with up to N past frames +
+         the current frame, asking for a discrete rotation command.
+      3. Emits a goal that rotates the robot (and gently moves it forward) so the
+         underlying locomotion policy can execute the rotation.
+
+    A search budget (``max_search_steps``) caps the number of consecutive search
+    calls before giving up and returning a stop goal, preventing infinite spin.
+    """
+
+    def __init__(self, target_object: str = "red disk marker",
+                 model_path: str = None, device: str = "cuda",
+                 model_type: str = "auto", trust_remote_code: bool = True,
+                 discrete_heading: bool = False, direct_stop: bool = False,
+                 history_size: int = 4, max_search_steps: int = 30):
+        super().__init__(
+            target_object=target_object,
+            model_path=model_path,
+            device=device,
+            model_type=model_type,
+            trust_remote_code=trust_remote_code,
+            discrete_heading=discrete_heading,
+            direct_stop=direct_stop,
+        )
+        self.history_size = history_size
+        self.max_search_steps = max_search_steps
+        self.history: deque = deque(maxlen=history_size)
+        self.consecutive_search_steps = 0
+        # Anchor for cumulative-rotation tracking — set on the first search
+        # call after a target-visible transition; prevents heading commands
+        # from compounding faster than the robot can physically rotate.
+        self.search_start_heading: Optional[float] = None
+        self.search_cumulative_rotation: float = 0.0
+
+    def reset_history(self) -> None:
+        """Clear frame history and search state (call between episodes)."""
+        self.history.clear()
+        self.consecutive_search_steps = 0
+        self.search_start_heading = None
+        self.search_cumulative_rotation = 0.0
+
+    def _parse_search_action(self, response: str) -> Optional[str]:
+        """Parse the 5-way discrete action from a search response."""
+        _VALID = ("left", "slight_left", "straight", "slight_right", "right")
+        value = None
+        try:
+            result = json.loads(response.strip())
+            if isinstance(result, dict):
+                value = str(result.get("action", "")).strip().lower()
+        except (json.JSONDecodeError, ValueError, TypeError):
+            pass
+
+        if value not in _VALID:
+            match = re.search(
+                r'"action"\s*:\s*"(slight_left|slight_right|left|right|straight)"',
+                response, re.IGNORECASE,
+            )
+            if match:
+                value = match.group(1).lower()
+
+        if value not in _VALID:
+            print(f"WARNING: _parse_search_action failed to parse: {response[:200]}")
+            return None
+        return value
+
+    def _search_step(self, current_image: Image.Image,
+                     current_heading: float) -> Dict[str, Any]:
+        """Run the search pass and return a goal dict that rotates the robot.
+
+        Commanded heading = ``search_start_heading + cumulative_rotation``,
+        with ``cumulative_rotation`` capped at ±SEARCH_MAX_CUM_ROTATION_RAD.
+        Anchoring to a fixed start heading prevents commands from piling up
+        faster than the robot can physically rotate.
+        """
+        self.history.append(current_image)
+        self.consecutive_search_steps += 1
+
+        # Anchor on the first call of this search episode
+        if self.search_start_heading is None:
+            self.search_start_heading = current_heading
+            self.search_cumulative_rotation = 0.0
+            print(f"[Search] Anchored search_start_heading={current_heading:.3f} rad "
+                  f"({np.degrees(current_heading):.1f} deg)")
+
+        if self.consecutive_search_steps > self.max_search_steps:
+            print(f"[Search] Budget exhausted ({self.consecutive_search_steps} steps) — stopping")
+            return {
+                "vel_x": 0.0, "vel_y": 0.0,
+                "heading": current_heading,
+                "relative_heading": 0.0,
+                "stop": True,
+            }
+
+        # Show history (older -> newer), then current frame last
+        images = list(self.history)
+        prompt = SEARCH_PROMPT_TEMPLATE.format(
+            target=self.target_object, n_history=len(images) - 1,
+        )
+        response = self.query_model_multi_image(images, prompt)
+        print(f"[Search Response]: {response}")
+        action = self._parse_search_action(response)
+
+        mapping = {
+            "left":         -SEARCH_FULL_MAGNITUDE,
+            "slight_left":  -SEARCH_SLIGHT_MAGNITUDE,
+            "straight":      0.0,
+            "slight_right":  SEARCH_SLIGHT_MAGNITUDE,
+            "right":         SEARCH_FULL_MAGNITUDE,
+        }
+        heading_raw = mapping.get(action, 0.0) if action is not None else 0.0
+
+        step_delta = -heading_raw * 45.0 * np.pi / 180.0
+        proposed_cum = self.search_cumulative_rotation + step_delta
+
+        if abs(proposed_cum) > SEARCH_MAX_CUM_ROTATION_RAD:
+            # Hold at the cap instead of compounding further
+            proposed_cum = np.sign(proposed_cum) * SEARCH_MAX_CUM_ROTATION_RAD
+            print(f"[Search] Rotation cap hit: holding cumulative at "
+                  f"{np.degrees(proposed_cum):.1f} deg")
+
+        self.search_cumulative_rotation = proposed_cum
+        absolute_heading = self.search_start_heading + self.search_cumulative_rotation
+        relative_heading_radians = absolute_heading - current_heading
+
+        print(f"[Search] action={action} step_delta={np.degrees(step_delta):.1f}deg "
+              f"cumulative={np.degrees(self.search_cumulative_rotation):.1f}deg "
+              f"commanded={np.degrees(absolute_heading):.1f}deg "
+              f"(search_step {self.consecutive_search_steps}/{self.max_search_steps})")
+
+        return {
+            "vel_x": SEARCH_VEL_X,
+            "vel_y": 0.0,
+            "heading": absolute_heading,
+            "relative_heading": relative_heading_radians,
+            "stop": False,
+        }
+
+    def predict_goal(self, frame: np.ndarray, prompt: Optional[str] = None,
+                     current_heading: float = 0.0) -> Dict[str, Any]:
+        """
+        Scene-understanding-first pipeline with search fallback.
+
+        Runs Pass 1 (scene understanding). If target is visible, delegates to
+        TwoPassVLMPredictor.predict_goal for Pass 2/3. Otherwise invokes the
+        multi-image search pass.
+        """
+        import time
+
+        _N_SAMPLES = 3
+        image = self.preprocess_frame(frame)
+
+        # ---- Pass 1 only (scene understanding, majority vote) ----
+        t0 = time.time()
+        pass1_prompt = SCENE_UNDERSTANDING_PROMPT.format(target=self.target_object)
+        pass1_scenes = []
+        for i in range(_N_SAMPLES):
+            resp = self.query_model(image, pass1_prompt)
+            parsed = self._parse_scene_response(resp)
+            print(f"[Pass 1 Sample {i+1}] Response: {resp}")
+            print(f"[Pass 1 Sample {i+1}] Parsed: {parsed}")
+            if parsed is not None:
+                pass1_scenes.append(parsed)
+        t1 = time.time()
+        self.vlm_time_total += t1 - t0
+        self.vlm_call_count += 1
+        print("*" * 50)
+        print(f"[Pass 1] Wall time: {t1 - t0:.2f}s  ({len(pass1_scenes)}/{_N_SAMPLES} parsed)")
+
+        target_visible = False
+        if pass1_scenes:
+            target_visible = sum(s["target_visible"] for s in pass1_scenes) > len(pass1_scenes) / 2
+
+        if not target_visible:
+            print("[Search Mode] Target not visible — invoking search pass")
+            t2 = time.time()
+            goal = self._search_step(image, current_heading)
+            self.vlm_time_total += time.time() - t2
+            print(f"[Final Goal]: {goal}")
+            print("*" * 50)
+            self.previous_goal_heading = goal["heading"]
+            return goal
+
+        # Target IS visible: reset search state and run normal two-pass pipeline.
+        print("[Search Mode] Target visible — resetting search state, running two-pass")
+        self.consecutive_search_steps = 0
+        self.search_start_heading = None
+        self.search_cumulative_rotation = 0.0
+        self.history.clear()
+        return super().predict_goal(frame, prompt=prompt, current_heading=current_heading)
+
+
+# ---------------------------------------------------------------------------
+# Structured-memory search (task_spec.md §4 — the contribution).
+#
+# Unlike SearchVLMPredictor (which remembers raw pixels in a frame deque), this
+# predictor keeps an explicit, text-rendered belief built from proprioception:
+#   - explored_headings : discretized yaw bins already faced (coverage)
+#   - last_seen_bearing : world yaw at the most recent target sighting (or None)
+#   - visited_regions   : coarse (x, y) occupancy grid (coverage / anti-revisit)
+#   - landmark_log      : non-target objects seen (reserved; unused in the MVP)
+# The store is rendered into ONE single-image prompt fired only when the target
+# is not visible, replacing the stop branch. The belief is *revisable*: when the
+# robot re-faces last_seen_bearing and the target is still absent, that
+# observation CONTRADICTS the belief, so last_seen_bearing is invalidated (the
+# EVAL_SPEC.md headline). memoryless=True renders the store empty (the
+# `memoryless-explore` blind-sweep baseline); invalidation=False ablates revision.
+# ---------------------------------------------------------------------------
+SEARCH_STRUCTURED_PROMPT_TEMPLATE = (
+    "You are guiding a robot that is searching for the {target}, "
+    "which is NOT currently visible.\n\n"
+    "Search memory so far:\n"
+    "- Directions already explored: {explored_headings}\n"
+    "- The {target} was last seen toward: {last_seen_bearing}\n"
+    "- Landmarks observed: {landmark_log}\n\n"
+    "Recommend a normalized heading change in [-1, 1] to move toward the most "
+    "promising unexplored direction, or back toward where the {target} was last "
+    "seen.\n\n"
+    "Definition:\n"
+    "- negative = turn left\n"
+    "- positive = turn right\n"
+    "- 0 = go straight\n"
+    "- magnitude = how strong the turn should be\n\n"
+    "Return only JSON:\n"
+    '{{"heading_change": heading change value between -1 and 1}}'
+)
+
+STRUCTURED_HEADING_BIN_DEG = 30.0          # width of an explored-heading bin
+STRUCTURED_INVALIDATION_TOL_DEG = 25.0     # re-faced within this of last_seen => contradiction
+STRUCTURED_VISIT_CELL_M = 1.0              # visited_regions grid cell size (m)
+STRUCTURED_SEARCH_VEL_X = SEARCH_VEL_X     # gentle forward creep while searching
+
+
+class SearchStructuredVLMPredictor(TwoPassVLMPredictor):
+    """
+    VLM predictor with an explicit, revisable structured-memory search.
+
+    Extends TwoPassVLMPredictor. When Pass 1 says the target is visible it behaves
+    exactly like TwoPassVLMPredictor (Pass 2 heading + Pass 3 stop) and records the
+    sighting heading in ``last_seen_bearing``.
+
+    When Pass 1 says the target is NOT visible, instead of stopping it fires a
+    single-image "structured search" prompt whose text contains the belief store
+    (headings explored, last-seen bearing, landmarks), parses the same
+    ``heading_change ∈ [-1, 1]`` contract as the steering pass (3-sample median,
+    0.1 dead zone, Δyaw = -h·45°), and rotates/creeps to explore.
+
+    Revision (the contribution): before each not-visible search step, if the robot
+    has rotated back to within ``STRUCTURED_INVALIDATION_TOL_DEG`` of
+    ``last_seen_bearing`` and the target is still absent, the belief is contradicted
+    and ``last_seen_bearing`` is cleared (that heading is marked explored instead).
+    ``invalidation=False`` disables this for the ablation; ``memoryless=True``
+    renders the store empty for the blind-sweep baseline.
+    """
+
+    def __init__(self, target_object: str = "red disk marker",
+                 model_path: str = None, device: str = "cuda",
+                 model_type: str = "auto", trust_remote_code: bool = True,
+                 discrete_heading: bool = False, direct_stop: bool = False,
+                 max_search_steps: int = 30, memoryless: bool = False,
+                 invalidation: bool = True):
+        super().__init__(
+            target_object=target_object, model_path=model_path,
+            device=device, model_type=model_type,
+            trust_remote_code=trust_remote_code,
+            discrete_heading=discrete_heading, direct_stop=direct_stop,
+        )
+        self.max_search_steps = max_search_steps
+        self.memoryless = memoryless
+        self.invalidation = invalidation
+        # Set externally by the eval driver each episode; init here so a
+        # standalone predictor (no driver) never hits an AttributeError.
+        self.previous_goal_heading: Optional[float] = None
+        # --- structured store ---
+        self.explored_bins: set = set()                     # int yaw-bin indices faced
+        self.last_seen_bearing: Optional[float] = None      # world yaw at last sighting
+        self.visited_regions: Dict[Tuple[int, int], int] = {}
+        self.landmark_log: List[str] = []
+        self.consecutive_search_steps = 0
+
+    def reset_history(self) -> None:
+        """Clear the structured store + search budget (call between episodes).
+
+        Named ``reset_history`` so the eval driver's generic
+        ``hasattr(pred, 'reset_history')`` reset hook picks it up.
+        """
+        self.explored_bins.clear()
+        self.last_seen_bearing = None
+        self.visited_regions.clear()
+        self.landmark_log.clear()
+        self.consecutive_search_steps = 0
+
+    # --- store helpers ----------------------------------------------------
+    @staticmethod
+    def _wrap_to_pi(angle: float) -> float:
+        return float((angle + np.pi) % (2 * np.pi) - np.pi)
+
+    def _bin_index(self, heading: float) -> int:
+        bin_rad = np.radians(STRUCTURED_HEADING_BIN_DEG)
+        return int(round(self._wrap_to_pi(heading) / bin_rad))
+
+    def _mark_heading_explored(self, heading: float) -> None:
+        self.explored_bins.add(self._bin_index(heading))
+
+    def _mark_region_visited(self, current_xy: Optional[Tuple[float, float]]) -> None:
+        if current_xy is None:
+            return
+        cx = int(np.floor(current_xy[0] / STRUCTURED_VISIT_CELL_M))
+        cy = int(np.floor(current_xy[1] / STRUCTURED_VISIT_CELL_M))
+        self.visited_regions[(cx, cy)] = self.visited_regions.get((cx, cy), 0) + 1
+
+    @staticmethod
+    def _rel_to_phrase(rel: float) -> str:
+        """Render a relative heading (rad) as text. Env yaw sign: turning left
+        increases yaw, so a direction at rel>0 is to the LEFT, rel<0 to the RIGHT."""
+        deg = float(np.degrees(rel))
+        if abs(deg) < STRUCTURED_HEADING_BIN_DEG / 2:
+            return "straight ahead"
+        if abs(deg) > 180.0 - STRUCTURED_HEADING_BIN_DEG / 2:
+            return "directly behind"
+        side = "left" if deg > 0 else "right"
+        return f"{abs(deg):.0f} deg {side}"
+
+    def _format_store(self, current_heading: float) -> Dict[str, str]:
+        """Render the store relative to the robot's current facing (the frame the
+        VLM can actually reason about). Forced empty when memoryless."""
+        if self.memoryless:
+            return {"explored_headings": "none yet",
+                    "last_seen_bearing": "never seen yet",
+                    "landmark_log": "none"}
+
+        if self.explored_bins:
+            bin_rad = np.radians(STRUCTURED_HEADING_BIN_DEG)
+            ranked = sorted(
+                (abs(self._wrap_to_pi(idx * bin_rad - current_heading)),
+                 self._rel_to_phrase(self._wrap_to_pi(idx * bin_rad - current_heading)))
+                for idx in self.explored_bins
+            )
+            phrases = []
+            for _, phrase in ranked:
+                if phrase not in phrases:
+                    phrases.append(phrase)
+            explored = ", ".join(phrases)
+        else:
+            explored = "none yet"
+
+        if self.last_seen_bearing is None:
+            last_seen = "never seen yet"
+        else:
+            last_seen = self._rel_to_phrase(
+                self._wrap_to_pi(self.last_seen_bearing - current_heading))
+
+        landmarks = ", ".join(self.landmark_log) if self.landmark_log else "none"
+        return {"explored_headings": explored,
+                "last_seen_bearing": last_seen,
+                "landmark_log": landmarks}
+
+    def _maybe_invalidate(self, current_heading: float) -> None:
+        """Revision: if we've re-faced the believed last-seen heading and the
+        target is still not visible, the belief is contradicted — drop it."""
+        if not self.invalidation or self.last_seen_bearing is None:
+            return
+        rel = abs(self._wrap_to_pi(current_heading - self.last_seen_bearing))
+        if rel <= np.radians(STRUCTURED_INVALIDATION_TOL_DEG):
+            print(f"[Structured] Contradiction: re-faced last-seen heading "
+                  f"({np.degrees(self.last_seen_bearing):.1f} deg) but "
+                  f"{self.target_object} absent — invalidating belief.")
+            self._mark_heading_explored(self.last_seen_bearing)
+            self.last_seen_bearing = None
+
+    def _structured_search_step(self, image: Image.Image,
+                                current_heading: float) -> Dict[str, Any]:
+        """Run the single-image structured-search pass; return a steering goal."""
+        self.consecutive_search_steps += 1
+        if self.consecutive_search_steps > self.max_search_steps:
+            print(f"[Structured] Search budget exhausted "
+                  f"({self.consecutive_search_steps} steps) — stopping")
+            return {"vel_x": 0.0, "vel_y": 0.0, "heading": current_heading,
+                    "relative_heading": 0.0, "stop": True}
+
+        store = self._format_store(current_heading)
+        prompt = SEARCH_STRUCTURED_PROMPT_TEMPLATE.format(
+            target=self.target_object, **store)
+
+        _N_SAMPLES = 3
+        headings = []
+        for i in range(_N_SAMPLES):
+            resp = self.query_model(image, prompt)
+            parsed = self._parse_heading_response(resp)
+            print(f"[Structured Search Sample {i+1}] Response: {resp}")
+            print(f"[Structured Search Sample {i+1}] Parsed: {parsed}")
+            if parsed is not None:
+                headings.append(parsed)
+
+        heading_raw = float(np.median(headings)) if headings else 0.0
+        if abs(heading_raw) < 0.1:
+            heading_raw = 0.0
+        relative_heading_radians = -heading_raw * 45.0 * np.pi / 180.0
+        absolute_heading = current_heading + relative_heading_radians
+
+        print(f"[Structured] store={store} heading_raw={heading_raw:.3f} "
+              f"commanded={np.degrees(absolute_heading):.1f} deg "
+              f"(search_step {self.consecutive_search_steps}/{self.max_search_steps})")
+
+        return {"vel_x": STRUCTURED_SEARCH_VEL_X, "vel_y": 0.0,
+                "heading": absolute_heading,
+                "relative_heading": relative_heading_radians, "stop": False}
+
+    def predict_goal(self, frame: np.ndarray, prompt: Optional[str] = None,
+                     current_heading: float = 0.0,
+                     current_xy: Optional[Tuple[float, float]] = None) -> Dict[str, Any]:
+        """
+        Scene-understanding-first pipeline with structured-memory search fallback.
+
+        Runs Pass 1 (scene understanding). If the target is visible, records the
+        sighting heading and delegates to TwoPassVLMPredictor for Pass 2/3.
+        Otherwise revises the belief (invalidation) and runs the structured search.
+        """
+        import time
+
+        _N_SAMPLES = 3
+        image = self.preprocess_frame(frame)
+
+        # Update coverage store from proprioception (no-op render when memoryless).
+        self._mark_heading_explored(current_heading)
+        self._mark_region_visited(current_xy)
+
+        # ---- Pass 1 only (scene understanding, majority vote) ----
+        t0 = time.time()
+        pass1_prompt = SCENE_UNDERSTANDING_PROMPT.format(target=self.target_object)
+        pass1_scenes = []
+        for i in range(_N_SAMPLES):
+            resp = self.query_model(image, pass1_prompt)
+            parsed = self._parse_scene_response(resp)
+            print(f"[Pass 1 Sample {i+1}] Response: {resp}")
+            print(f"[Pass 1 Sample {i+1}] Parsed: {parsed}")
+            if parsed is not None:
+                pass1_scenes.append(parsed)
+        t1 = time.time()
+        self.vlm_time_total += t1 - t0
+        self.vlm_call_count += 1
+        print("*" * 50)
+        print(f"[Pass 1] Wall time: {t1 - t0:.2f}s  ({len(pass1_scenes)}/{_N_SAMPLES} parsed)")
+
+        target_visible = False
+        if pass1_scenes:
+            target_visible = sum(s["target_visible"] for s in pass1_scenes) > len(pass1_scenes) / 2
+
+        if not target_visible:
+            self._maybe_invalidate(current_heading)
+            print("[Structured Search] Target not visible — invoking structured search")
+            t2 = time.time()
+            goal = self._structured_search_step(image, current_heading)
+            self.vlm_time_total += time.time() - t2
+            print(f"[Final Goal]: {goal}")
+            print("*" * 50)
+            self.previous_goal_heading = goal["heading"]
+            return goal
+
+        # Target IS visible: record the sighting, reset search budget, run two-pass.
+        self.last_seen_bearing = current_heading
+        self.consecutive_search_steps = 0
+        print(f"[Structured Search] Target visible — last_seen_bearing="
+              f"{np.degrees(current_heading):.1f} deg, running two-pass")
+        return super().predict_goal(frame, prompt=prompt, current_heading=current_heading)
+
+
+class HistoryVLMPredictor(TwoPassVLMPredictor):
+    """
+    Two-pass VLM predictor that conditions Pass 1 (scene understanding) and
+    Pass 3 (stop / bbox) on a rolling history of past frames, while keeping
+    Pass 2 (heading) on the current frame only.
+
+    Motivation: when the target is partially or briefly out of view the
+    one-frame predictor effectively forgets where the target was and which
+    way it had been steering. Letting the model see the last N frames gives
+    it temporal context without changing the heading-pass dynamics.
+
+    Behavior identical to TwoPassVLMPredictor when the history buffer is
+    empty (first call after a reset), so warm-up is graceful.
+    """
+
+    def __init__(self, target_object: str = "red disk marker",
+                 model_path: str = None, device: str = "cuda",
+                 model_type: str = "auto", trust_remote_code: bool = True,
+                 discrete_heading: bool = False, direct_stop: bool = False,
+                 history_size: int = 3):
+        super().__init__(
+            target_object=target_object, model_path=model_path,
+            device=device, model_type=model_type,
+            trust_remote_code=trust_remote_code,
+            discrete_heading=discrete_heading, direct_stop=direct_stop,
+        )
+        self.history_size = history_size
+        # Stores past frames only; the current frame is appended as the last
+        # image at query time.
+        self.frame_history: deque = deque(maxlen=history_size)
+
+    def reset_history(self) -> None:
+        """Clear frame history (call between episodes)."""
+        self.frame_history.clear()
+
+    def _history_count(self) -> int:
+        return len(self.frame_history)
+
+    def _format_pass1_prompt(self) -> str:
+        n = self._history_count()
+        if n == 0:
+            return SCENE_UNDERSTANDING_PROMPT.format(target=self.target_object)
+        return SCENE_UNDERSTANDING_PROMPT_HISTORY.format(
+            target=self.target_object, n_history=n,
+        )
+
+    def _format_pass3_bbox_prompt(self) -> str:
+        n = self._history_count()
+        if n == 0:
+            return STOP_PROMPT_TEMPLATE.format(target=self.target_object)
+        return STOP_PROMPT_HISTORY.format(
+            target=self.target_object, n_history=n,
+        )
+
+    def _format_pass3_direct_prompt(self) -> str:
+        n = self._history_count()
+        if n == 0:
+            return STOP_PROMPT_DIRECT_TEMPLATE.format(target=self.target_object)
+        return STOP_PROMPT_DIRECT_HISTORY.format(
+            target=self.target_object, n_history=n,
+        )
+
+    def _query_with_history(self, image: Image.Image, prompt: str) -> str:
+        history = list(self.frame_history)
+        if not history:
+            return self.query_model(image, prompt)
+        return self.query_model_multi_image(history + [image], prompt)
+
+    def _query_pass1(self, image: Image.Image, prompt: str) -> str:
+        return self._query_with_history(image, prompt)
+
+    # _query_pass2 inherits the current-frame-only default.
+
+    def _query_pass3(self, image: Image.Image, prompt: str) -> str:
+        return self._query_with_history(image, prompt)
+
+    def predict_goal(self, frame: np.ndarray, prompt: Optional[str] = None,
+                     current_heading: float = 0.0) -> Dict[str, Any]:
+        """Run the two-pass pipeline and append the current frame to history."""
+        # Preprocess once so we append the same image the model saw.
+        image = self.preprocess_frame(frame)
+        try:
+            return super().predict_goal(
+                frame, prompt=prompt, current_heading=current_heading,
+            )
+        finally:
+            self.frame_history.append(image)
+
+
+class SinglePassHistoryVLMPredictor(HuggingFaceVLMPredictor):
+    """
+    Single-pass VLM predictor with image history.
+
+    Uses one prompt that asks for visibility, blocking, heading, and bbox
+    in a single call (like HuggingFaceVLMPredictor) but conditions on N past
+    frames followed by the current frame. Falls back to the standard
+    single-image prompt while the history buffer is empty.
+
+    Does not support LoRA (assumes the standard JSON output).
+    """
+
+    def __init__(self, model_path: str = None, device: str = "cuda",
+                 model_type: str = "auto", trust_remote_code: bool = True,
+                 history_size: int = 3):
+        super().__init__(
+            model_path=model_path, device=device,
+            model_type=model_type, trust_remote_code=trust_remote_code,
+            lora_adapter_path=None,
+        )
+        self.history_size = history_size
+        self.frame_history: deque = deque(maxlen=history_size)
+
+    def reset_history(self) -> None:
+        """Clear frame history (call between episodes)."""
+        self.frame_history.clear()
+
+    def predict_goal(self, frame: np.ndarray, prompt: Optional[str] = None,
+                     current_heading: float = 0.0) -> Dict[str, float]:
+        """Single-pass prediction with N past frames + current frame as input."""
+        import time
+
+        if self.model is None:
+            raise RuntimeError("Model not loaded. Call load_model() first.")
+
+        t0 = time.time()
+        image = self.preprocess_frame(frame)
+        try:
+            history = list(self.frame_history)
+            n_history = len(history)
+
+            if n_history > 0:
+                images = history + [image]
+                if prompt is None:
+                    prompt = SINGLE_PASS_PROMPT_HISTORY.format(
+                        target=self.target_object, n_history=n_history,
+                    )
+
+                def _query() -> str:
+                    return self.query_model_multi_image(images, prompt)
+            else:
+                if prompt is None:
+                    prompt = SINGLE_PASS_PROMPT_TEMPLATE.format(target=self.target_object)
+
+                def _query() -> str:
+                    return self.query_model(image, prompt)
+
+            sample_count = 3
+            parsed_samples = []
+            for i in range(sample_count):
+                response = _query()
+                parsed = self._parse_single_pass_response(response)
+                print(f"[Single Pass+history({n_history}) Sample {i+1}] Response: {response}")
+                print(f"[Single Pass+history({n_history}) Sample {i+1}] Parsed: {parsed}")
+                if parsed is not None:
+                    parsed_samples.append(parsed)
+
+            print("*" * 50)
+            print(f"Prompt: {prompt}")
+            print(f"Parsed samples: {len(parsed_samples)}/{sample_count}")
+
+            if not parsed_samples:
+                goal = {
+                    'vel_x': 0.0, 'vel_y': 0.0,
+                    'heading': current_heading, 'relative_heading': 0.0,
+                    'stop': True,
+                }
+                print("All single-pass samples failed to parse — stopping")
+            else:
+                visible_votes = [s["target_visible"] for s in parsed_samples]
+                blocking_votes = [s["object_blocking"] for s in parsed_samples]
+                target_visible = sum(visible_votes) > len(visible_votes) / 2
+                object_blocking = sum(blocking_votes) > len(blocking_votes) / 2
+                print(f"Single-pass visible votes: {visible_votes}")
+                print(f"Single-pass blocking votes: {blocking_votes}")
+                if not target_visible:
+                    goal = {
+                        'vel_x': 0.0, 'vel_y': 0.0,
+                        'heading': current_heading, 'relative_heading': 0.0,
+                        'stop': True,
+                    }
+                    print("Single-pass majority vote: target not visible — stopping")
+                else:
+                    aggregated_heading = float(np.median(
+                        [s["heading_change"] for s in parsed_samples]
+                    ))
+                    stop_votes = [
+                        (s["bbox_2d"][3] / 1000.0) >= STOP_BOTTOM_THRESHOLD
+                        for s in parsed_samples
+                    ]
+                    should_stop = sum(stop_votes) > len(stop_votes) / 2
+                    aggregated = {
+                        "target_visible": target_visible,
+                        "object_blocking": object_blocking,
+                        "heading_change": aggregated_heading,
+                        "bbox_2d": parsed_samples[0]["bbox_2d"],
+                    }
+                    print(f"Aggregated single-pass output: {aggregated}")
+                    print(f"Single-pass stop votes: {stop_votes}")
+                    goal = self.parse_response_to_goal(
+                        json.dumps(aggregated), current_heading=current_heading,
+                    )
+                    if should_stop:
+                        goal = {
+                            'vel_x': 0.0, 'vel_y': 0.0,
+                            'heading': current_heading, 'relative_heading': 0.0,
+                            'stop': True,
+                        }
+
+            print(f"Parsed Goal: {goal}")
+            print("*" * 50)
+
+            if "heading" in goal:
+                self.previous_goal_heading = goal["heading"]
+
+            return goal
+        finally:
+            self.vlm_time_total += time.time() - t0
+            self.vlm_call_count += 1
+            self.frame_history.append(image)
 
 
 class OpenVLAGoalPredictor(VLMGoalPredictor):
@@ -1308,10 +2190,63 @@ def create_vlm_predictor(predictor_type: str = "dummy", **kwargs) -> VLMGoalPred
             direct_stop=direct_stop,
             **kwargs,
         )
+    elif predictor_type == "search":
+        target_object = kwargs.pop("target_object", "red disk marker")
+        discrete_heading = kwargs.pop("discrete_heading", False)
+        direct_stop = kwargs.pop("direct_stop", False)
+        history_size = kwargs.pop("history_size", 4)
+        max_search_steps = kwargs.pop("max_search_steps", 30)
+        return SearchVLMPredictor(
+            target_object=target_object,
+            discrete_heading=discrete_heading,
+            direct_stop=direct_stop,
+            history_size=history_size,
+            max_search_steps=max_search_steps,
+            **kwargs,
+        )
+    elif predictor_type == "search_structured":
+        target_object = kwargs.pop("target_object", "red disk marker")
+        discrete_heading = kwargs.pop("discrete_heading", False)
+        direct_stop = kwargs.pop("direct_stop", False)
+        max_search_steps = kwargs.pop("max_search_steps", 30)
+        memoryless = kwargs.pop("memoryless", False)
+        invalidation = kwargs.pop("invalidation", True)
+        return SearchStructuredVLMPredictor(
+            target_object=target_object,
+            discrete_heading=discrete_heading,
+            direct_stop=direct_stop,
+            max_search_steps=max_search_steps,
+            memoryless=memoryless,
+            invalidation=invalidation,
+            **kwargs,
+        )
+    elif predictor_type == "history":
+        target_object = kwargs.pop("target_object", "red disk marker")
+        discrete_heading = kwargs.pop("discrete_heading", False)
+        direct_stop = kwargs.pop("direct_stop", False)
+        history_size = kwargs.pop("history_size", 3)
+        return HistoryVLMPredictor(
+            target_object=target_object,
+            discrete_heading=discrete_heading,
+            direct_stop=direct_stop,
+            history_size=history_size,
+            **kwargs,
+        )
+    elif predictor_type == "history_single":
+        history_size = kwargs.pop("history_size", 3)
+        # Drop two-pass-only kwargs if a generic launcher passes them.
+        kwargs.pop("discrete_heading", None)
+        kwargs.pop("direct_stop", None)
+        kwargs.pop("target_object", None)
+        return SinglePassHistoryVLMPredictor(
+            history_size=history_size,
+            **kwargs,
+        )
     elif predictor_type == "openvla":
         return OpenVLAGoalPredictor(**kwargs)
     else:
         raise ValueError(
             f"Unknown predictor type: {predictor_type}. "
-            "Choose from: dummy, huggingface, hf, twopass, openvla"
+            "Choose from: dummy, huggingface, hf, twopass, search, search_structured, "
+            "history, history_single, openvla"
         )

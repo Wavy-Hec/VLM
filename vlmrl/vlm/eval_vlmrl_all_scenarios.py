@@ -26,11 +26,32 @@ from utils.update_scenario import create_scenario_xml_copy, remove_scenario_xml_
 
 os.environ['XLA_FLAGS'] = '--xla_gpu_triton_gemm_any=True'
 
-SCENARIOS_DIR = os.path.abspath(os.path.join(
-    os.path.dirname(__file__),
-    '..', '..', 'loco-mujoco',
-    'loco_mujoco', 'models', 'unitree_go2', 'scenarios',
-))
+# Map --robot value to (model dir name, robot-entry XML filename).
+# Both robots share the same scenarios/ layout and target naming convention.
+_ROBOT_TO_MODEL = {
+    "go2": ("unitree_go2", "go2.xml"),
+    "g1":  ("unitree_g1",  "g1.xml"),
+}
+
+
+def _models_root() -> str:
+    return os.path.abspath(os.path.join(
+        os.path.dirname(__file__),
+        # repo root is two levels up (vlmrl/vlm -> vlmrl -> VLM) after flattening
+        '..', '..', 'loco-mujoco', 'loco-mujoco',
+        'loco_mujoco', 'models',
+    ))
+
+
+def _scenarios_dir(robot: str) -> str:
+    model_dir, _ = _ROBOT_TO_MODEL[robot]
+    return os.path.join(_models_root(), model_dir, 'scenarios')
+
+
+def _robot_xml_path(robot: str) -> str:
+    model_dir, xml_name = _ROBOT_TO_MODEL[robot]
+    return os.path.join(_models_root(), model_dir, xml_name)
+
 
 # Canonical object type ordering for deterministic iteration
 OBJECT_TYPE_ORDER = ["chair", "couch", "bookshelf", "table", "cardboard_box", "trash_can"]
@@ -144,10 +165,13 @@ def _print_final_summary(results: dict) -> None:
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Batch VLM+RL navigation evaluation across all 60 Go2 scenarios'
+        description='Batch VLM+RL navigation evaluation across all 60 office scenarios'
     )
+    parser.add_argument('--robot', type=str, default='go2',
+                        choices=sorted(_ROBOT_TO_MODEL.keys()),
+                        help='Which robot to evaluate (default: go2)')
     parser.add_argument('--agent_path', type=str, required=True,
-                        help='Path to trained Go2 agent pkl file')
+                        help='Path to trained agent pkl file (matched to --robot)')
     parser.add_argument('--vlm_device', type=str, default='cuda:1',
                         help='Device for VLM model (default: cuda:1)')
     parser.add_argument('--output_dir', type=str,
@@ -177,10 +201,33 @@ def main():
     parser.add_argument('--direct_stop', action='store_true', default=False,
                         help='Ask the VLM directly for stop: true/false instead of predicting a bbox '
                              'and applying a heuristic threshold.')
+    parser.add_argument('--predictor', type=str, default='huggingface',
+                        choices=['huggingface', 'twopass', 'search', 'search_structured',
+                                 'history', 'history_single'],
+                        help='VLM predictor type. "search" enables frame-history-driven '
+                             'search behavior when the target is not visible. '
+                             '"search_structured" replaces the frame deque with an explicit, '
+                             'revisable belief store (the contribution; task_spec.md §4). '
+                             '"history" is two-pass with image history on Pass 1 and Pass 3. '
+                             '"history_single" is single-pass with image history.')
+    parser.add_argument('--history_size', type=int, default=4,
+                        help='Rolling frame history size for search/history/history_single '
+                             'predictors (default: 4; recommended 3 for history modes)')
+    parser.add_argument('--max_search_steps', type=int, default=30,
+                        help='Max consecutive search steps before giving up '
+                             '(search / search_structured; default: 30)')
+    parser.add_argument('--memoryless', action='store_true', default=False,
+                        help='search_structured only: render the belief store empty '
+                             '(the "memoryless-explore" blind-sweep baseline).')
+    parser.add_argument('--no_invalidation', action='store_true', default=False,
+                        help='search_structured only: disable invalidation-on-contradiction '
+                             '(ablation of the revision mechanism).')
     args = parser.parse_args()
 
+    scenarios_dir = _scenarios_dir(args.robot)
+
     # Discover all scenario directories
-    all_scenarios = _discover_scenarios(SCENARIOS_DIR)
+    all_scenarios = _discover_scenarios(scenarios_dir)
 
     if args.scenarios is not None:
         requested = [s.strip() for s in args.scenarios.split(',')]
@@ -194,13 +241,9 @@ def main():
 
     os.makedirs(args.output_dir, exist_ok=True)
 
-    go2_xml_path = os.path.abspath(os.path.join(
-        os.path.dirname(__file__),
-        '..', '..', 'loco-mujoco',
-        'loco_mujoco', 'models', 'unitree_go2', 'go2.xml'
-    ))
-    if not os.path.exists(go2_xml_path):
-        raise FileNotFoundError(f"go2.xml not found: {go2_xml_path}")
+    robot_xml_path = _robot_xml_path(args.robot)
+    if not os.path.exists(robot_xml_path):
+        raise FileNotFoundError(f"Robot XML not found: {robot_xml_path}")
 
     print(f"Loading agent config from: {args.agent_path}")
     agent_conf, agent_state = PPOJaxCollectVLMRL.load_agent(args.agent_path)
@@ -208,14 +251,21 @@ def main():
     OmegaConf.set_struct(config, False)
     config.experiment.env_params["headless"] = True
 
-    print(f"Loading VLM on {args.vlm_device}...")
-    vlm_predictor = create_vlm_predictor(
-        'huggingface',
-        device=args.vlm_device,
-        # discrete_heading=args.discrete_heading,
-        # direct_stop=args.direct_stop,
-    )
+    print(f"Loading VLM on {args.vlm_device} (predictor={args.predictor})...")
+    predictor_kwargs = dict(device=args.vlm_device)
+    if args.predictor in ('twopass', 'search', 'search_structured', 'history'):
+        predictor_kwargs['discrete_heading'] = args.discrete_heading
+        predictor_kwargs['direct_stop'] = args.direct_stop
+    if args.predictor in ('search', 'history', 'history_single'):
+        predictor_kwargs['history_size'] = args.history_size
+    if args.predictor in ('search', 'search_structured'):
+        predictor_kwargs['max_search_steps'] = args.max_search_steps
+    if args.predictor == 'search_structured':
+        predictor_kwargs['memoryless'] = args.memoryless
+        predictor_kwargs['invalidation'] = not args.no_invalidation
+    vlm_predictor = create_vlm_predictor(args.predictor, **predictor_kwargs)
     print("VLM loaded.")
+    print(f"Predictor       : {args.predictor}")
     print(f"Discrete Heading: {args.discrete_heading}")
     print(f"Direct Stop     : {args.direct_stop}")
 
@@ -233,7 +283,7 @@ def main():
 
         # Parse scenario metadata
         try:
-            meta = _parse_scenario_md(os.path.join(SCENARIOS_DIR, scenario_dir))
+            meta = _parse_scenario_md(os.path.join(scenarios_dir, scenario_dir))
         except Exception as e:
             print(f"[{eval_counter}/{total}] {scenario_dir}: FAILED to parse scenario.md ({e})")
             results[scenario_dir] = {
@@ -251,9 +301,9 @@ def main():
         difficulty = meta["difficulty"]
         distance = meta["distance"]
 
-        # Create a per-job XML copy pointing at this scenario (never mutates go2.xml)
+        # Create a per-job XML copy pointing at this scenario (never mutates the source robot XML)
         try:
-            copy_path = create_scenario_xml_copy(go2_xml_path, scenario_dir, suffix=run_suffix)
+            copy_path = create_scenario_xml_copy(robot_xml_path, scenario_dir, suffix=run_suffix)
         except Exception as e:
             print(f"[{eval_counter}/{total}] {scenario_dir}: FAILED to create XML copy ({e})")
             results[scenario_dir] = {
@@ -275,6 +325,8 @@ def main():
         vlm_predictor.previous_goal_heading = None
         vlm_predictor.vlm_time_total = 0.0
         vlm_predictor.vlm_call_count = 0
+        if hasattr(vlm_predictor, 'reset_history'):
+            vlm_predictor.reset_history()
 
         try:
             recorder_params = {
@@ -352,7 +404,8 @@ def main():
             remove_scenario_xml_copy(copy_path)
 
     # Belt-and-suspenders: remove any leftover copy from this job
-    leftover = os.path.join(os.path.dirname(go2_xml_path), f"go2_{run_suffix}.xml")
+    xml_stem = os.path.splitext(os.path.basename(robot_xml_path))[0]
+    leftover = os.path.join(os.path.dirname(robot_xml_path), f"{xml_stem}_{run_suffix}.xml")
     if os.path.exists(leftover):
         os.remove(leftover)
 
