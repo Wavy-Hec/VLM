@@ -2,9 +2,9 @@
 
 A vision-language model tells a robot dog where to walk, using only the robot's camera. It runs in MuJoCo with a Unitree Go2, and there's support for the G1 humanoid too.
 
-![The Go2 walking to a chair, with its camera view on the right](docs/go2.gif)
+<img src="docs/go2-camera.gif" width="480" alt="View from the Go2's camera as it walks past a couch and up to a chair">
 
-*The walking policy from this repo going to a chair, with the robot's camera on the right. In this clip the direction comes from the simulator, not the VLM.*
+*What the Go2's camera sees as it walks to a chair. In this clip the direction comes from the simulator, not the VLM.*
 
 There are two parts. A walking policy trained with PPO takes a speed and a heading and moves the legs. Every few steps, Qwen3-VL looks at the camera image and picks the next speed and heading. Neither one is trained on the other.
 
