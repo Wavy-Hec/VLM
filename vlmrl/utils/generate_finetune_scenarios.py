@@ -3,7 +3,6 @@
 Generate all ~1000 VLM LoRA finetune scenario scene_room.xml files.
 Output: loco-mujoco/loco_mujoco/models/unitree_go2/finetune_scenarios/<ID>/scene_room.xml
 
-Follows the plan in .claude/plans/2026-03-28-vlm-lora-finetune-scenarios.md
 """
 
 import os
