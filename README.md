@@ -1,78 +1,70 @@
-# VLM — Active Object Search with Memory
+# VLM navigation
 
-VLM-guided navigation for legged robots (Unitree **Go2** quadruped, **G1** humanoid) in
-MuJoCo. A frozen RL locomotion policy executes `(vel_x, heading)` commands while a frozen
-**Qwen3-VL** vision-language model acts as the high-level navigator from egocentric RGB —
-deciding where to steer, when to stop, and (the research focus) **how to search for a
-target that is not currently visible** using memory.
+A vision-language model tells a robot dog where to walk, using only the robot's camera. It runs in MuJoCo with a Unitree Go2, and there's support for the G1 humanoid too.
 
-The headline claim: *accumulate-only memory helps under static conditions but becomes a
-liability under structural change; only a memory that can be **revised** stays robust.*
+![The Go2 walking to a chair, with its camera view on the right](docs/go2.gif)
 
-## Repository layout
+*The walking policy from this repo going to a chair, with the robot's camera on the right. In this clip the direction comes from the simulator, not the VLM.*
 
-| Path | What |
+There are two parts. A walking policy trained with PPO takes a speed and a heading and moves the legs. Every few steps, Qwen3-VL looks at the camera image and picks the next speed and heading. Neither one is trained on the other.
+
+This started as our ICMLA 2026 paper, [Vision-Language Guided Quadruped Navigation with Reinforcement Learning Control](https://wavy-hec.github.io/PortfolioWebsite/papers/lugo-icmla-2026.pdf). In the paper the target is in view at the start, and the robot stops if it loses sight of it. In this repo I'm working on what comes next, which is searching for something the robot can't see yet.
+
+## Memory
+
+To search, the robot has to remember where it has looked. The question I'm testing is what happens when that memory is wrong, for example because someone moved the chair. My guess is that a memory that only adds things will hurt once the room changes, and that the robot needs to be able to take things back.
+
+The versions below use the same camera, walking policy and commands. Only the memory changes. You pick one with `--predictor`.
+
+| `--predictor` | What it remembers |
 |---|---|
-| `vlmrl/rl/` | PPO locomotion training (`train.py`, `train_amp.py`), env configs (`env_configs/{go2,g1_imitation,g1_amp}.yaml`), tracking verification/plots |
-| `vlmrl/vlm/` | VLM navigator: predictors (`vlm_goal_predictor.py`), eval drivers (`eval_vlmrl_all_scenarios.py`, `eval_g1_imitation_scenarios.py`), GT-visibility validation, LoRA fine-tuning (`finetune/`) |
-| `vlmrl/utils/` | Scenario generation, bbox drawing/projection, result plotting (`plot_*_by_difficulty.py`) |
-| `job_scripts_rl/`, `job_scripts_vlm/` | SLURM (`sbatch`) launchers for training, verification, and evaluation |
-| `models/` | Trained RL checkpoints kept under version control (e.g. the verified March Go2 policy) |
-| `loco-mujoco/` | Vendored MuJoCo env + rollout loop (`play_policy`). A fork with its own `.git`; **gitignored** — install via `environment.yml` |
-| `task_spec.md` | Design doc — the frozen-VLM, no-training **MVP** |
-| `EVAL_SPEC.md` | Design doc — the **trained stretch** (recurrent baselines, structural-change axis, SBC/RT metrics) |
+| `twopass` | Nothing. It stops if the target isn't in view |
+| `search` | The last few camera frames |
+| `history`, `history_single` | The last few frames, on some of the passes |
+| `search_structured` | A written list of where it has looked and where it last saw the target |
+
+`search_structured` is the new one. If the robot turns back to where it thinks the target is and it isn't there, that entry gets removed. `--no_invalidation` turns that off and `--memoryless` empties the list, so the two can be compared.
 
 ## Setup
 
 ```bash
-conda env create -f environment.yml   # creates env "vlm" (Python 3.10)
+conda env create -f environment.yml
 conda activate vlm
 ```
 
-The Qwen3-VL-8B-Instruct weights are pulled from the HuggingFace cache on first use.
-
-## VLM navigator: memory variants
-
-All variants share the same perception front-end, RL policy, and `(vel_x, heading)`
-interface — **only the memory module differs** (selected with `--predictor`):
-
-| `--predictor` | Memory | Role |
-|---|---|---|
-| `twopass` | none (current frame) | control; not-visible → stop |
-| `search` | frame deque (image history) | the image-history baseline |
-| `history` / `history_single` | frame deque on select passes | image-history variants |
-| **`search_structured`** | **explicit, revisable belief store** | **the contribution** |
-
-`search_structured` (see `task_spec.md §4`) replaces the frame deque with a text-rendered
-store built from proprioception — explored headings, last-seen bearing, visited regions —
-fired into one single-image prompt when the target is not visible. The belief is
-**revisable**: re-facing the believed last-seen heading while the target is still absent
-*contradicts* the belief and invalidates it. Ablation flags: `--memoryless` (blind-sweep
-baseline), `--no_invalidation` (revision disabled).
+Qwen3-VL-8B-Instruct downloads from Hugging Face the first time you run it.
 
 ## Running
 
-Jobs are SLURM scripts — submit with `sbatch`. Examples:
+Everything runs as a SLURM job:
 
 ```bash
-# Train the Go2 locomotion policy
+# train the Go2 to walk
 sbatch job_scripts_rl/train_go2.sh
 
-# Smoke-test the structured-memory navigator on the out-of-FOV kitchen scene
+# one search in the kitchen scene, starting with the target out of view
 sbatch job_scripts_vlm/inference_vlm_kitchen_search_structured.sh
 
-# Full VLM+RL evaluation sweep across scenarios
+# all the scenarios
 sbatch job_scripts_vlm/run_vlm_sweep.sh
 ```
 
-Eval episodes write an MP4 plus a `results.json` to the `--output_dir`.
+Each run saves a video and a `results.json` to `--output_dir`.
 
-## Status / roadmap
+## Code
 
-- **Done:** Go2 locomotion policy; two-pass / search / history navigators; the
-  `search_structured` predictor with invalidation-on-contradiction; ground-truth
-  visibility logging in the rollout.
-- **Next (MVP, see `task_spec.md §9`):** GT-gated stop, metrics aggregator
-  (SSR/RR/StR/SPL/ECS), out-of-FOV scenario generation across difficulty tiers.
-- **Stretch (`EVAL_SPEC.md`):** structural-change axis (door/furniture/target edits),
-  trained recurrent baseline, stale-belief-cost & recovery-time metrics.
+```
+vlmrl/rl/           training and checking the walking policies
+vlmrl/vlm/          the VLM navigator, evaluation and LoRA fine-tuning
+vlmrl/utils/        scenes, bounding boxes and plots
+job_scripts_rl/     SLURM scripts for training
+job_scripts_vlm/    SLURM scripts for the navigator
+models/             the trained Go2 policy
+docs/               design notes and setup problems I ran into
+```
+
+The simulator is [our fork](https://github.com/jerwng/loco-mujoco) of [loco-mujoco](https://github.com/robfiras/loco-mujoco).
+
+## Where it's at
+
+The walking policy, all the navigators above and the visibility logging work. I still need the script that scores the runs and more scenes that start with the target out of view. After that come scenes where the furniture moves. The full plan is in [docs/task_spec.md](docs/task_spec.md) and [docs/EVAL_SPEC.md](docs/EVAL_SPEC.md).
