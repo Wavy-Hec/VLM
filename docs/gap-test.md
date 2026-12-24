@@ -31,7 +31,7 @@ Which end should the robot walk to, to reach the chair? Answer with one word, le
 - "Where is the gap?" with the old notes there. Do they change what Qwen picks, or what it says it sees?
 - Notes about a different wall. Does it use them as memory, or just copy the words?
 
-30 pictures, half with the gap at each end, with different starting spots and wall colors, and both ends of the wall always in view. Half the questions say "right or left", because Qwen leans to one side. No randomness. That's about 280 questions per model.
+There are 30 pictures, from 15 starting spots. Each spot is used twice, once with the gap at each end. The wall's color changes and both of its ends are always in view. About half the questions say "right or left", because Qwen leans to one side. No randomness. That's about 280 questions per model.
 
 ## What's already known
 
@@ -39,11 +39,11 @@ Models often follow text over a picture they can read, and [this has been shown]
 
 ## Steps
 
-1. **Check that Qwen can see the gap** without any notes: right in at least 27 of 30 pictures, counting left and right separately. If it can't, the pictures get clearer before anything else happens.
+1. **Check that Qwen can see the gap** without any notes. It has to be right in at least 27 of 30 pictures, both when it's asked where the gap is and when it's asked where to walk. "Unsure" counts as wrong, and so does anything longer than one word. The two sides are also counted separately, so a lean to one side shows. If Qwen can't see the gap, the pictures get clearer before anything else happens. This step is built: `bash jobs/see_gap.sh --vlm_bits 8`.
 2. **Ask the questions** on one RTX 5080, with Qwen3-VL-8B at 8 bits, then Qwen3-VL-4B at full precision if it passes step 1. The full 8B model needs 17.5 GB and the card has 16.
 3. **Make one chart:** four ways to use the notes, three rooms.
 4. **Walk it** for a short clip, if there's something to show.
 
-I'll write the take-back rule and the scoring myself, because the result rests on them. The pictures and the questions go in a small separate folder.
+I'll write the take-back rule and the scoring myself, because the result rests on them. The pictures and the questions are in their own small folder, `vlmrl/gap_test`.
 
 **Not in this version:** the other tests from the dog studies, the humanoid, and retraining. The dogs learned by walking and Qwen only reads two sentences, so this is inspired by their test and doesn't show that Qwen has a habit.

@@ -11,9 +11,9 @@ build/
 logs/*
 !logs/.gitkeep
 .output_logs/
+outputs/
 wandb/
 LocoMuJoCo_recordings/
-vlmrl/rl/outputs/
 results_final.json
 expert_traj.npz
 

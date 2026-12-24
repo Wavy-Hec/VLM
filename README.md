@@ -16,7 +16,7 @@ Can old notes stop a robot from seeing what's in front of it?
 
 Real dogs have been tested on something like this. In [one study](https://link.springer.com/article/10.1007/s10071-010-0331-z) they learned to get around a wall through a gap at one end. Then the gap moved to the other end, in plain sight, and 29 of 30 dogs still took the old way. I want to give the robot the same test. Its memory is written notes, so I can change the notes and keep everything else the same.
 
-The plan is one page: [docs/gap-test.md](docs/gap-test.md). It isn't built yet.
+The plan is one page: [docs/gap-test.md](docs/gap-test.md). So far only step 1 is built, which takes the pictures and checks that Qwen can see the gap without any notes.
 
 ## What the robot remembers
 
@@ -59,11 +59,14 @@ The same scripts run in both places, from the top folder of the repo: `bash` on 
 # one scene, with written notes, on a 16 GB GPU
 bash jobs/evaluate.sh --vlm_bits 8 --predictor search_structured --scenarios chair_01
 
+# step 1 of the gap test, on a 16 GB GPU
+bash jobs/see_gap.sh --vlm_bits 8
+
 # every scene, on the cluster
 sbatch jobs/evaluate.sh --predictor history --history_size 3
 ```
 
-Each evaluation saves a video of every scene and a `results.json` to `outputs/evaluate_<date>_<time>`. On the cluster, logs go to `logs/`.
+Each evaluation saves a video of every scene and a `results.json` to `outputs/evaluate_<date>_<time>`. The gap test saves its pictures and answers to `outputs/gap_test`. On the cluster, logs go to `logs/`.
 
 At full precision Qwen3-VL-8B needs 17.5 GB. `--vlm_bits 8` squeezes it to about 10 GB, and `--vlm_model Qwen/Qwen3-VL-4B-Instruct` fits without squeezing. Either one can change Qwen's answers, so only compare runs with the same settings. `results.json` records them.
 
@@ -86,6 +89,8 @@ vlmrl/vlm/replies.py        reading Qwen's answers
 vlmrl/vlm/qwen.py           running the model
 vlmrl/vlm/evaluate.py       runs the Go2 through the scenes
 vlmrl/vlm/evaluate_g1.py    walks the G1 straight ahead and checks whether it gets there
+vlmrl/gap_test/pictures.py  the gap test's 30 pictures
+vlmrl/gap_test/see.py       step 1 of the gap test: can Qwen see the gap?
 vlmrl/scenes.py             finding and loading scenes
 vlmrl/rl/                   training and checking the walking policies
 jobs/                       scripts that run all this, on the cluster or your own computer
