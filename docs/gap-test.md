@@ -44,7 +44,7 @@ Each combination gets 30 trials with different starting spots, wall colors and w
 ## Steps
 
 1. **Check that Qwen can see the gap** with no notes: right in at least 27 of 30 pictures, and "can't tell" for a black one.
-2. **Ask the 360 questions** on the cluster (kimq), with Qwen3-VL-8B and then Qwen3.5-9B. This gives the result.
+2. **Ask the 360 questions** on one RTX 5080, with Qwen3-VL-8B at 8 bits and then Qwen3-VL-4B at full precision. This gives the result. The card has 16 GB and the full 8B model needs 17.5, so a few questions get asked again at full precision if the cluster is free.
 3. **Walk it, if there's something to show.** If the end Qwen picked is blocked, the robot has to go around. In 30 test walks each, a right choice took about 6 seconds and a wrong one about 13.
 4. **Make one chart and one short clip.**
 
@@ -52,7 +52,7 @@ Each combination gets 30 trials with different starting spots, wall colors and w
 
 - **Pictures first, then walking (recommended).** The answer comes before most of the work. It lives in a small separate folder, and everything but Qwen runs on a laptop.
 - **Walk every run and ask again every second.** More realistic, but once the robot turns, "left" and "right" stop matching the ends of the wall.
-- **Add it to the current evaluation.** Reuses code, but its scoring has bugs and every test needs the cluster.
+- **Add it to the current evaluation.** Reuses code, but its scoring has bugs, and every test needs the simulator and Qwen running together.
 
 I'll write the take-back rule and the scoring myself, because the result rests on them.
 
