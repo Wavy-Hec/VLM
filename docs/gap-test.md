@@ -37,14 +37,14 @@ Nothing tells it that the gap can move.
 | Gap not moved, lights off | Are the notes any use when it can't see? |
 | Gap not moved, lights on | If notes cause mistakes here too, they confuse Qwen and don't mislead it. |
 
-Each combination gets 30 trials with different starting spots, wall colors and wording, half with the gap on each side. That's 270 questions per model. Left and right are counted separately, because a robot that always says "left" would score half.
+Each combination gets 30 trials with different starting spots, wall colors and wording, half with the gap on each side. That's 270 trials per model and 360 questions, because take-back asks two each time. Left and right are counted separately, because a robot that always says "left" would score half.
 
 **What we don't know yet:** whether add-only notes beat the picture, and whether Qwen says "can't tell" in the dark or just guesses. If old notes never fool it, that's the finding.
 
 ## Steps
 
 1. **Check that Qwen can see the gap** with no notes: right in at least 27 of 30 pictures, and "can't tell" for a black one.
-2. **Ask the 270 questions** on the cluster (kimq), with Qwen3-VL-8B and then Qwen3.5-9B. This gives the result.
+2. **Ask the 360 questions** on the cluster (kimq), with Qwen3-VL-8B and then Qwen3.5-9B. This gives the result.
 3. **Walk it, if there's something to show.** If the end Qwen picked is blocked, the robot has to go around. In 30 test walks each, a right choice took about 6 seconds and a wrong one about 13.
 4. **Make one chart and one short clip.**
 
@@ -54,6 +54,6 @@ Each combination gets 30 trials with different starting spots, wall colors and w
 - **Walk every run and ask again every second.** More realistic, but once the robot turns, "left" and "right" stop matching the ends of the wall.
 - **Add it to the current evaluation.** Reuses code, but its scoring has bugs and every test needs the cluster.
 
-The take-back rule and the scoring get written by hand, because the result rests on them.
+I'll write the take-back rule and the scoring myself, because the result rests on them.
 
-**Not in this version:** the other two dog tests (led around or room turned, told or saw), the humanoid, and retraining. One model isn't 30 dogs, so compare the pattern and not the percentage.
+**Not in this version:** the other tests from the dog studies, the humanoid, and retraining. One model isn't 30 dogs, so compare the pattern and not the percentage.
