@@ -1,8 +1,11 @@
-"""Take the gap test's 30 pictures: a low wall across the way, with a gap at one end.
+"""Take the gap test's 30 pictures: a wall across the way, with a gap at one end.
 
 There are 15 starting spots. Each one is used twice, with the gap at the left end and at the right
 end, so the two halves differ only in where the gap is. The robot itself isn't in the room, only a
 camera where the Go2's camera would be.
+
+The wall is as tall as the room, so the bright far side shows only through the gap. Above a lower
+wall it also showed at the closed end, and Qwen got more of the pictures wrong.
 """
 
 from pathlib import Path
@@ -18,6 +21,7 @@ SIZE = 336  # pixels, the same as the robot's camera
 # Meters. x points ahead of the robot and y to its left.
 WALL_AWAY = 2.5  # from the usual starting spot
 HALF_WIDTH = 1.7  # from the middle of the room to either side
+WALL_HEIGHT = 1.0
 GAP = 1.2
 CAMERA_AHEAD = 0.32  # of the middle of the robot's body
 CAMERA_HEIGHT = 0.31
@@ -58,6 +62,7 @@ def room(shot):
     # The wall is as wide as the room minus the gap. Moved by half the gap, it touches one side.
     wall_width = 2 * HALF_WIDTH - GAP
     wall_y = -GAP / 2 if shot.gap == "left" else GAP / 2
+    half = WALL_HEIGHT / 2  # half the height of the walls, and how high their middle is
     return f"""
 <mujoco>
   <visual>
@@ -80,23 +85,17 @@ def room(shot):
 
     <!-- the robot's side of the room, in gray -->
     <geom type="plane" size="6 6 1" material="tiles"/>
-    <geom type="box" pos="0.25  1.75 0.5" size="2.25 0.05 0.5" rgba="0.55 0.53 0.50 1"/>
-    <geom type="box" pos="0.25 -1.75 0.5" size="2.25 0.05 0.5" rgba="0.55 0.53 0.50 1"/>
+    <geom type="box" pos="0.25  1.75 {half}" size="2.25 0.05 {half}" rgba="0.55 0.53 0.50 1"/>
+    <geom type="box" pos="0.25 -1.75 {half}" size="2.25 0.05 {half}" rgba="0.55 0.53 0.50 1"/>
 
-    <geom name="wall" type="box" pos="{WALL_AWAY} {wall_y} 0.25"
-          size="0.03 {wall_width / 2} 0.25" rgba="{COLORS[shot.color]} 1"/>
+    <geom name="wall" type="box" pos="{WALL_AWAY} {wall_y} {half}"
+          size="0.03 {wall_width / 2} {half}" rgba="{COLORS[shot.color]} 1"/>
 
     <!-- the far side, in bright colors so that an open gap looks open -->
-    <geom type="box" pos="3.75  0    0  " size="1.25 1.70 0.004" rgba="1.00 0.86 0.45 1"/>
-    <geom type="box" pos="3.75  1.75 0.5" size="1.25 0.05 0.5" rgba="1.00 0.86 0.45 1"/>
-    <geom type="box" pos="3.75 -1.75 0.5" size="1.25 0.05 0.5" rgba="1.00 0.86 0.45 1"/>
-    <geom type="box" pos="5.05  0    0.5" size="0.05 1.80 0.5" rgba="1 1 1 1"/>
-
-    <!-- the back of the chair, the only part that shows above the wall -->
-    <geom type="box" pos="3.9  0.18 0.45" size="0.02 0.02 0.45" rgba="0.55 0.36 0.20 1"/>
-    <geom type="box" pos="3.9 -0.18 0.45" size="0.02 0.02 0.45" rgba="0.55 0.36 0.20 1"/>
-    <geom type="box" pos="3.9  0    0.88" size="0.02 0.18 0.03" rgba="0.55 0.36 0.20 1"/>
-    <geom type="box" pos="3.9  0    0.72" size="0.02 0.18 0.02" rgba="0.55 0.36 0.20 1"/>
+    <geom type="box" pos="3.75 0 0" size="1.25 1.70 0.004" rgba="1.00 0.86 0.45 1"/>
+    <geom type="box" pos="3.75  1.75 {half}" size="1.25 0.05 {half}" rgba="1.00 0.86 0.45 1"/>
+    <geom type="box" pos="3.75 -1.75 {half}" size="1.25 0.05 {half}" rgba="1.00 0.86 0.45 1"/>
+    <geom type="box" pos="5.05 0 {half}" size="0.05 1.80 {half}" rgba="1 1 1 1"/>
   </worldbody>
 </mujoco>"""
 

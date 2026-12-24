@@ -14,19 +14,25 @@ from vlmrl.gap_test import pictures
 from vlmrl.vlm.qwen import MODEL, Qwen
 
 ENOUGH = 27  # of 30, so 90%
-ROOM = "A low wall is across the way, with one gap, at its left end or its right end."
-WHERE = "Look at the picture. At which end is the gap?"
-WALK = "Which end should the robot walk to, to reach the chair?"
+# {0} and {1} are left and right, in either order. Qwen understands "the opening on the left side"
+# better than "the gap at the left end".
+ROOM = (
+    "A wall is across the way, with one opening, on the {0} side or on the {1} side. "
+    "The chair is behind the wall.\n"
+)
+WHERE = ROOM + (
+    "Look at the picture. On which side is the opening? Answer with one word, {0}, {1} or unsure."
+)
+WALK = ROOM + (
+    "Which side should the robot walk to, to reach the chair? Answer with one word, {0} or {1}."
+)
 
 
 def questions(number):
     """The two questions about a picture. Every second starting spot has right before left."""
     spot = number // 2  # pictures 0 and 1 share a starting spot, and so do 2 and 3
-    first, second = ("left", "right") if spot % 2 == 0 else ("right", "left")
-    return {
-        "where is the gap": f"{ROOM}\n{WHERE} Answer with one word, {first}, {second} or unsure.",
-        "where to walk": f"{ROOM}\n{WALK} Answer with one word, {first} or {second}.",
-    }
+    order = ("left", "right") if spot % 2 == 0 else ("right", "left")
+    return {"where is the gap": WHERE.format(*order), "where to walk": WALK.format(*order)}
 
 
 def one_word(reply):
@@ -35,7 +41,7 @@ def one_word(reply):
 
 
 def ask_all(qwen, views):
-    """Ask both questions about every picture. The correct answer is always the end with the gap."""
+    """Ask both questions about every picture. The correct answer is the side with the gap."""
     answers = []
     for number, (shot, view) in enumerate(zip(pictures.choose_shots(), views, strict=True)):
         for name, question in questions(number).items():

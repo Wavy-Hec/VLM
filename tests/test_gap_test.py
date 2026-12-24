@@ -62,6 +62,12 @@ def test_both_ends_of_the_wall_are_in_view(shot):
     assert 0 < left_end < 0.5 < right_end < 1
 
 
+def test_nothing_shows_above_the_wall():
+    model, _ = build(SHOTS[0])
+    wall = model.geom("wall")
+    assert wall.pos[2] + wall.size[2] == max(model.geom_pos[:, 2] + model.geom_size[:, 2])
+
+
 def test_the_camera_is_where_the_robots_camera_is():
     _, data = build(pictures.Shot("left", "blue", back=0, side=0, turn=0))
     # On the Go2 it sits 0.32 m ahead of the body's middle and 0.04 m above it, at 0.27 m.
