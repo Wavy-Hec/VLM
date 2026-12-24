@@ -16,7 +16,7 @@ Can old notes stop a robot from seeing what's in front of it?
 
 Real dogs have been tested on something like this. In [one study](https://link.springer.com/article/10.1007/s10071-010-0331-z) they learned to get around a wall through a gap at one end. Then the gap moved to the other end, in plain sight, and 29 of 30 dogs still took the old way. I want to give the robot the same test. Its memory is written notes, so I can change the notes and keep everything else the same.
 
-The plan is one page: [docs/gap-test.md](docs/gap-test.md). So far only step 1 is built, which takes the pictures and checks that Qwen can see the gap without any notes.
+The plan is one page: [docs/gap-test.md](docs/gap-test.md). Steps 1 and 2 are built: checking that Qwen can see the gap without any notes, and asking it all the questions with notes. The scoring comes next.
 
 ## What the robot remembers
 
@@ -59,8 +59,9 @@ The same scripts run in both places, from the top folder of the repo: `bash` on 
 # one scene, with written notes, on a 16 GB GPU
 bash jobs/evaluate.sh --vlm_bits 8 --predictor search_structured --scenarios chair_01
 
-# step 1 of the gap test, on a 16 GB GPU
+# steps 1 and 2 of the gap test, on a 16 GB GPU
 bash jobs/see_gap.sh --vlm_bits 8
+bash jobs/ask_gap.sh --vlm_bits 8
 
 # every scene, on the cluster
 sbatch jobs/evaluate.sh --predictor history --history_size 3
@@ -90,6 +91,8 @@ vlmrl/vlm/qwen.py           running the model
 vlmrl/vlm/evaluate.py       runs the Go2 through the scenes
 vlmrl/vlm/evaluate_g1.py    walks the G1 straight ahead and checks whether it gets there
 vlmrl/gap_test/pictures.py  the gap test's 30 pictures
+vlmrl/gap_test/questions.py what Qwen reads: the room, the notes and the question
+vlmrl/gap_test/ask.py       step 2 of the gap test: ask everything and save the answers
 vlmrl/gap_test/see.py       step 1 of the gap test: can Qwen see the gap?
 vlmrl/scenes.py             finding and loading scenes
 vlmrl/rl/                   training and checking the walking policies

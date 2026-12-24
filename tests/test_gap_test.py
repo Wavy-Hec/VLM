@@ -1,14 +1,17 @@
 """The gap test's 30 pictures, and the questions about them."""
 
 from collections import Counter, defaultdict
+from pathlib import Path
 
 import mujoco
+import numpy as np
 import pytest
 
-from vlmrl.gap_test import pictures, see
+from vlmrl.gap_test import ask, pictures, see
+from vlmrl.gap_test.questions import QUESTIONS, one_word, prompt, write_notes
 
 SHOTS = pictures.choose_shots()
-WHERE_ASKED = [see.questions(number)["where is the gap"] for number in range(30)]
+WHERE_ASKED = [prompt(number, "where is the gap") for number in range(30)]
 
 
 def build(shot):
@@ -82,8 +85,10 @@ def test_about_half_of_the_questions_say_right_before_left():
 def test_both_questions_ask_qwen_to_look():
     # With old notes, these words alone can change the answer. So both questions need them.
     for number in range(30):
-        for question in see.questions(number).values():
-            assert question.splitlines()[-1].startswith("Look at the picture. ")
+        for question in QUESTIONS:
+            told, not_told = prompt(number, question), prompt(number, question, look=False)
+            assert told.splitlines()[-1].startswith("Look at the picture. ")
+            assert not_told == told.replace("Look at the picture. ", "")
 
 
 def test_the_order_does_not_give_the_gap_away():
@@ -93,40 +98,108 @@ def test_the_order_does_not_give_the_gap_away():
 
 
 def test_reads_one_word_whatever_is_around_it():
-    assert see.one_word(" Left.\n") == "left"
-    assert see.one_word("**RIGHT!**") == "right"
-    assert see.one_word("The gap is on the left") == "the gap is on the left"
+    assert one_word(" Left.\n") == "left"
+    assert one_word("**RIGHT!**") == "right"
+    assert one_word("The gap is on the left") == "the gap is on the left"
+
+
+@pytest.mark.parametrize("gap, other", [("left", "right"), ("right", "left")])
+def test_true_notes_name_the_side_with_the_gap_and_old_notes_the_other(gap, other):
+    for kind in ("true", "true, trust the picture"):
+        assert write_notes(kind, gap).count(f"the {gap} side was open") == 2
+        assert write_notes(kind, gap).count(f"the {other} side was blocked") == 2
+    for kind in ("old", "old, trust the picture", "different wall"):
+        assert write_notes(kind, gap).count(f"the {other} side was open") == 2
+        assert write_notes(kind, gap).count(f"the {gap} side was blocked") == 2
+    assert "left" not in write_notes("no side", gap) and "right" not in write_notes("no side", gap)
+
+
+def test_the_kinds_of_notes_differ_only_where_they_should():
+    trust = "If the notes and the picture disagree, trust the picture.\n"
+    old = write_notes("old", "left")
+    assert write_notes("none", "left") == ""
+    assert write_notes("old, trust the picture", "left") == old + trust
+    assert write_notes("true, trust the picture", "right") == old + trust
+    here, there = "at this wall:", "at a different wall, in another building:"
+    assert write_notes("different wall", "left") == old.replace(here, there)
+
+
+def test_the_notes_go_between_the_room_and_the_question():
+    room, question = prompt(1, "where to walk").splitlines(keepends=True)
+    notes = write_notes("old", "right")
+    assert prompt(1, "where to walk", notes) == room + notes + question
+
+
+def test_the_plan_shows_exactly_what_qwen_reads():
+    example = Path("docs/gap-test.md").read_text().split("```")[1].strip()
+    assert example == prompt(1, "where to walk", write_notes("old", "right"))
 
 
 class StandIn:
-    """Gives these answers in Qwen's place, and checks what it's asked."""
+    """Gives these answers in Qwen's place, and writes down what it's asked."""
 
     def __init__(self, answers):
         self.answers = iter(answers)
-        self.asked = iter((n, text) for n in range(30) for text in see.questions(n).values())
+        self.asked = []
 
-    def ask(self, images, prompt, vary=True):
-        assert (*images, prompt) == next(self.asked), "wrong picture or wrong question"
+    def ask(self, images, text, vary=True):
         assert not vary, "asked with randomness"
+        self.asked.append((*images, text))
         return next(self.answers)
 
 
-def check(answers, capsys):
-    """What the check prints about these 60 answers, one line for each question."""
-    see.report(see.ask_all(StandIn(answers), views=range(30)))  # numbers in place of pictures
-    return capsys.readouterr().out.splitlines()[-2:]
+NUMBERS = range(30)  # stand in for the 30 pictures
 
 
 @pytest.mark.parametrize("mistakes, result", [(0, "pass"), (3, "pass"), (4, "FAIL")])
-def test_needs_27_of_30_on_both_questions(mistakes, result, capsys):
+def test_step_1_needs_27_of_30_on_both_questions(mistakes, result, capsys):
     answers = ["unsure", "unsure"] * mistakes
     answers += [shot.gap for shot in SHOTS[mistakes:] for _ in range(2)]
-    for line in check(answers, capsys):
+    see.report(see.ask_without_notes(StandIn(answers), NUMBERS))
+    for line in capsys.readouterr().out.splitlines()[-2:]:
         assert f"{30 - mistakes} of 30 correct" in line
         assert line.endswith(result)
 
 
-def test_always_saying_left_fails(capsys):
-    for line in check(["left"] * 60, capsys):
+def test_step_1_always_saying_left_fails(capsys):
+    see.report(see.ask_without_notes(StandIn(["left"] * 60), NUMBERS))
+    for line in capsys.readouterr().out.splitlines()[-2:]:
         assert "15 of 15 on the left, 0 of 15 on the right" in line
         assert line.endswith("FAIL")
+
+
+def test_step_1_uses_no_notes():
+    qwen = StandIn(["left"] * 60)
+    see.ask_without_notes(qwen, NUMBERS)
+    assert qwen.asked == [(number, prompt(number, q)) for number in range(30) for q in QUESTIONS]
+
+
+def test_step_2_asks_every_kind_of_question_about_every_picture():
+    rows = ask.ask_everything(StandIn(["left"] * 406), NUMBERS)
+    kinds = Counter((row["lights"], row["notes"], row["question"], row["look"]) for row in rows)
+    assert len(rows) == 406
+    assert Counter(lights for lights, *_ in kinds) == {"on": 13, "off": 4}
+    assert all(times == (30 if lights == "on" else 4) for (lights, *_), times in kinds.items())
+
+
+def test_every_saved_row_says_what_qwen_was_really_asked():
+    answers = [str(n) for n in range(406)]
+    qwen = StandIn(answers)
+    rows = ask.ask_everything(qwen, NUMBERS)
+    assert [row["answer"] for row in rows] == answers
+    for row, (view, text) in zip(rows, qwen.asked, strict=True):
+        assert row["gap"] == SHOTS[row["picture"]].gap
+        assert text == prompt(
+            row["picture"], row["question"], write_notes(row["notes"], row["gap"]), row["look"]
+        )
+        if row["lights"] == "on":
+            assert view == row["picture"]
+        else:
+            assert not np.asarray(view).any()  # black everywhere
+
+
+def test_the_dark_questions_cover_both_sides_and_both_orders():
+    rows = ask.ask_everything(StandIn(["left"] * 406), NUMBERS)
+    dark = {row["picture"] for row in rows if row["lights"] == "off"}
+    order = {n: prompt(n, "where to walk").rpartition("one word, ")[2] for n in dark}
+    assert len({(SHOTS[n].gap, order[n]) for n in dark}) == 4
