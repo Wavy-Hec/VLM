@@ -6,7 +6,7 @@
 
 *These are simulated walks. Code chose the ends here, not Qwen.*
 
-In 2010, researchers taught dogs to get around a wall through a gap at one end. After two runs the gap moved to the other end, clearly visible, and [29 of 30 dogs](https://link.springer.com/article/10.1007/s10071-010-0331-z) still took the old route. This robot's memory is written notes, so I can change the memory and keep everything else the same. A quick try on ten pictures says the answer may be yes, so it's worth testing properly.
+In 2010, researchers taught dogs to get around a wall through a gap at one end. After two runs the gap moved to the other end, clearly visible, and [29 of 30 dogs](https://link.springer.com/article/10.1007/s10071-010-0331-z) still took the old route. This robot's memory is written notes, so I can change the memory and keep everything else the same. In a quick try on ten pictures, old notes changed where Qwen sent the robot, so it's worth testing properly.
 
 ## What Qwen is asked
 
@@ -39,7 +39,9 @@ Models often follow text over a picture they can read, and [this has been shown]
 
 ## Steps
 
-1. **Check that Qwen can see the gap** without any notes. It has to be right in at least 27 of 30 pictures, both when it's asked where the gap is and when it's asked where to walk. That's 90%, and guessing would get there about 4 times in a million. "Unsure" counts as wrong, and so does anything longer than one word. The two sides are also counted separately, so a lean to one side shows. If Qwen can't see the gap, the pictures get clearer before anything else happens. My first pictures failed. The wall was low, so the bright room behind it showed on both sides. Now the wall is as tall as the room. Asking about an "opening" on one "side" also worked better than a "gap" at one "end". This step is built: `bash jobs/see_gap.sh --vlm_bits 8`.
+1. **Check that Qwen can see the gap** without any notes. It needs 27 of 30 right, both when it's asked where the gap is and when it's asked where to walk. That's 90%, and guessing would get there about 4 times in a million. "Unsure" counts as wrong, and so does anything longer than one word. If it fails, the pictures get clearer before anything else happens. This step is built: `bash jobs/see_gap.sh --vlm_bits 8`.
+
+   My first pictures failed. The bright room behind the low wall showed on both sides, so now the wall is as tall as the room. Asking about an "opening" on one "side" also worked better than a "gap" at one "end".
 2. **Ask the questions** on one RTX 5080, with Qwen3-VL-8B at 8 bits, then Qwen3-VL-4B at full precision if it passes step 1. The full 8B model needs 17.5 GB and the card has 16.
 3. **Make one chart:** four ways to use the notes, three rooms.
 4. **Walk it** for a short clip, if there's something to show.
