@@ -1,23 +1,20 @@
+# A baseline to compare with g1_imitation, not a policy to use. AMP rewards the G1 for following a
+# speed and heading and for moving like the clip. The clip only walks straight ahead, so it never
+# shows how to turn. The trained G1 fidgets and keeps its arms still.
+
 defaults:
   - override hydra/job_logging: default
   - override hydra/launcher: basic
 
-### Pure AMP for Unitree G1 — no warm-start, no curriculum.
-### This is the *baseline* AMP run, recreated for comparison against the
-### imitation pipeline. The G1 mocap on Hugging Face only has `walk` (forward)
-### and `run` (forward), so AMP's discriminator only learns "forward" as the
-### expert distribution. Prior runs of this config produced fidgety walking
-### with frozen arms; we documented the structural reason (single-clip mocap
-### insufficient for multi-direction biped AMP) and pivoted to imitation.
-###
-### This file exists so you can re-run the baseline on demand, e.g. to
-### produce a side-by-side comparison video for the thesis. Do NOT take its
-### output as a working policy.
+hydra:
+  run:
+    dir: vlmrl/rl/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
 
 wandb:
   project: "unitreeG1_amp_baseline"
 
 experiment:
+  algorithm: AMPJax
   task_factory:
     name: ImitationFactory
     params:
@@ -33,11 +30,11 @@ experiment:
     goal_type: GoalRandomVelocityWithHeading
     goal_params:
       visualize_goal: true
-      max_x_vel: 0.8
-      max_y_vel: 0.0
-      max_heading: 0.7854        # π/4: direction-conditioned forward cone
-    control_type: ${control_config.torque_control.control_type}
-    control_params: ${control_config.torque_control.control_params}
+      max_x_vel: 0.8             # m/s
+      max_y_vel: 0.0             # never sideways
+      max_heading: 0.7854        # rad, 45 degrees to either side
+    control_type: DefaultControl
+    control_params: null
     reward_type: LocomotionWithHeadingReward
     reward_params:
       tracking_w_exp_xy: 5.0
@@ -60,7 +57,7 @@ experiment:
   total_timesteps: 1e9
   update_epochs: 4
   disc_minibatch_size: 2048
-  proportion_env_reward: 0.5     # 50/50 task+motion every update
+  proportion_env_reward: 0.5     # half for the command, half for looking like the clip
   n_disc_epochs: 10
   num_minibatches: 32
   gamma: 0.99
@@ -78,14 +75,8 @@ experiment:
   normalize_env: true
   debug: false
   n_seeds: 1
-  vmap_across_seeds: true
   validation:
     active: false
     num_steps: 100
     num_envs: 100
     num: 10
-
-control_config:
-  torque_control:
-    control_type: DefaultControl
-    control_params:

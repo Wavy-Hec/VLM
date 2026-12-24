@@ -1,115 +1,130 @@
-import os
-import sys
+"""Train a walking policy with PPO or AMP, whichever its config names, then record a video of it.
+
+Run from the repo root: python -m vlmrl.rl.train --config-name go2 (or g1_imitation, g1_amp).
+The policy is saved in vlmrl/rl/outputs/<date>/<time>/ and the metrics go to Weights & Biases.
+"""
+
+from pathlib import Path
+
+import hydra
 import jax
 import jax.numpy as jnp
 import wandb
-from dataclasses import fields
-from loco_mujoco import TaskFactory
-from loco_mujoco.algorithms import PPOJax
-from loco_mujoco.utils.metrics import QuantityContainer
-
-import hydra
 from hydra.core.hydra_config import HydraConfig
-from omegaconf import DictConfig, OmegaConf
-import traceback
+from loco_mujoco import TaskFactory
+from loco_mujoco.algorithms import AMPJax, PPOJax
+from loco_mujoco.trajectory import Trajectory
+from loco_mujoco.utils import MetricsHandler
+from omegaconf import OmegaConf
+
+from vlmrl.scenes import robot_xml, swap_scene
+
+ALGORITHMS = {"PPOJax": PPOJax, "AMPJax": AMPJax}
+GO2_XML = robot_xml("go2")
+# Delete this file after changing the clip, the robot or the goal in g1_amp.yaml.
+EXPERT_DATASET = Path(__file__).with_name("expert_traj.npz")
 
 
-@hydra.main(version_base=None, config_path="./", config_name="conf")
-def experiment(config: DictConfig):
-    try:
+def flat_ground_go2(go2_xml=GO2_XML, ground="../common/scene.xml"):
+    """Write a copy of the Go2 model that stands on flat ground instead of in a furnished room."""
+    # The paths in the model are relative, so the copy has to sit next to the original.
+    flat_xml = go2_xml.with_name("go2_flat_ground.xml")
+    flat_xml.write_text(swap_scene(go2_xml, ground))
+    return flat_xml
 
-        os.environ['XLA_FLAGS'] = (
-            '--xla_gpu_triton_gemm_any=True ')
 
-        # Accessing the current sweep number
-        result_dir = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
+def load_expert_dataset(env):
+    """The clip as the robot would observe it. Slow to compute, so it's saved for the next run."""
+    if EXPERT_DATASET.exists():
+        saved = Trajectory.load(EXPERT_DATASET)
+        env.load_trajectory(saved)
+        return saved.transitions
+    dataset = env.create_dataset()
+    clip = env.th.traj
+    Trajectory(clip.info, clip.data, dataset, env.obs_container).save(EXPERT_DATASET)
+    return dataset
 
-        # setup wandb
-        wandb.login()
-        config_dict = OmegaConf.to_container(config, resolve=True, throw_on_missing=True)
-        run = wandb.init(project=config.wandb.project, config=config_dict)
 
-        # get task factory
-        factory = TaskFactory.get_factory_cls(config.experiment.task_factory.name)
+def choose_algorithm(env, config):
+    """The algorithm the config names, its settings, and the function that trains with them."""
+    algorithm = ALGORITHMS[config.experiment.algorithm]
+    agent_conf = algorithm.init_agent_conf(env, config)
+    validation = None
+    if algorithm is AMPJax:
+        agent_conf = agent_conf.add_expert_dataset(load_expert_dataset(env))
+        # PPO never gets this handler, so there validation.active only logs zeros.
+        if config.experiment.validation.active:
+            validation = MetricsHandler(config, env)
+    return algorithm, agent_conf, algorithm.build_train_fn(env, agent_conf, mh=validation)
 
-        # create env
-        env = factory.make(**config.experiment.env_params, **config.experiment.task_factory.params)
 
-        # get initial agent configuration
-        agent_conf = PPOJax.init_agent_conf(env, config)
+def validation_row(validation, update):
+    row = {
+        "Validation Info/Mean Episode Return": validation.mean_episode_return[update],
+        "Validation Info/Mean Episode Length": validation.mean_episode_length[update],
+    }
+    for measure in ("euclidean_distance", "dynamic_time_warping", "discrete_frechet_distance"):
+        for quantity, values in vars(getattr(validation, measure)).items():
+            if values.size > 0:
+                row[f"Validation Measures/{measure}/{quantity}"] = values[update]
+    return row
 
-        # build training function
-        train_fn = PPOJax.build_train_fn(env, agent_conf)
 
-        # jit and vmap training function
-        train_fn = jax.jit(jax.vmap(train_fn)) if config.experiment.n_seeds > 1 else jax.jit(train_fn)
+def log_metrics(run, settings, out):
+    """Send one row per policy update to Weights & Biases, averaged over the seeds."""
+    metrics = out["training_metrics"], out["validation_metrics"]
+    # With a single seed there is no seed axis, so atleast_2d adds one.
+    training, validation = jax.tree.map(lambda x: jnp.mean(jnp.atleast_2d(x), axis=0), metrics)
+    for update in range(len(training.mean_episode_return)):
+        row = {
+            "Mean Episode Return": training.mean_episode_return[update],
+            "Mean Episode Length": training.mean_episode_length[update],
+        }
+        if settings.algorithm == "AMPJax":
+            row["Discriminator/Output Policy"] = training.discriminator_output_policy[update]
+            row["Discriminator/Output Expert"] = training.discriminator_output_expert[update]
+        # init_agent_conf adds validation_interval to the settings.
+        if settings.validation.active and (update + 1) % settings.validation_interval == 0:
+            row |= validation_row(validation, update)
+        run.log(row, step=int(training.max_timestep[update]))
 
-        # get rng keys and run training
-        rngs = [jax.random.PRNGKey(i) for i in range(config.experiment.n_seeds+1)]  # create rngs from seed
-        rng, _rng = rngs[0], jnp.squeeze(jnp.vstack(rngs[1:]))
-        out = train_fn(_rng)
 
-        # save agent state
-        agent_state = out["agent_state"]
-        save_path = PPOJax.save_agent(result_dir, agent_conf, agent_state)
-        run.config.update({"agent_save_path": save_path})
+@hydra.main(version_base=None, config_path="configs")
+def main(config):
+    settings = config.experiment
+    if settings.env_params.get("spec") == "flat":
+        settings.env_params.spec = str(flat_ground_go2())
+    run = wandb.init(
+        project=config.wandb.project,
+        config=OmegaConf.to_container(config, resolve=True, throw_on_missing=True),
+    )
 
-        import time
-        t_start = time.time()
-        # get the metrics and log them
-        if not config.experiment.debug:
-            training_metrics = out["training_metrics"]
-            validation_metrics = out["validation_metrics"]
+    factory = TaskFactory.get_factory_cls(settings.task_factory.name)
+    env = factory.make(**settings.env_params, **settings.task_factory.params)
+    algorithm, agent_conf, train = choose_algorithm(env, config)
 
-            # calculate mean across seeds
-            training_metrics = jax.tree.map(lambda x: jnp.mean(jnp.atleast_2d(x), axis=0), training_metrics)
-            validation_metrics = jax.tree.map(lambda x: jnp.mean(jnp.atleast_2d(x), axis=0), validation_metrics)
+    keys = jnp.stack([jax.random.PRNGKey(seed) for seed in range(1, settings.n_seeds + 1)])
+    out = jax.jit(jax.vmap(train))(keys) if settings.n_seeds > 1 else jax.jit(train)(keys[0])
+    agent_state = out["agent_state"]
+    folder = HydraConfig.get().runtime.output_dir
+    checkpoint = algorithm.save_agent(folder, agent_conf, agent_state)
+    run.config.update({"agent_save_path": checkpoint})
+    if not settings.debug:
+        log_metrics(run, settings, out)
 
-            for i in range(len(training_metrics.mean_episode_return)):
-                run.log({"Mean Episode Return": training_metrics.mean_episode_return[i],
-                         "Mean Episode Length": training_metrics.mean_episode_length[i]},
-                        step=int(training_metrics.max_timestep[i]))
-
-                if (i+1) % config.experiment.validation_interval == 0 and config.experiment.validation.active:
-                    run.log({"Validation Info/Mean Episode Return": validation_metrics.mean_episode_return[i],
-                             "Validation Info/Mean Episode Length": validation_metrics.mean_episode_length[i]},
-                            step=int(training_metrics.max_timestep[i]))
-
-                    # log all measures
-                    metrics_to_log = {}
-                    for field in fields(validation_metrics):
-                        attr = getattr(validation_metrics, field.name)
-                        if isinstance(attr, QuantityContainer):
-                            measure_name = field.name
-                            for field_attr in fields(attr):
-                                attr_name = field_attr.name
-                                attr_value = getattr(attr, attr_name)
-                                if attr_value.size > 0:
-                                    metrics_to_log[f"Validation Measures/{measure_name}/{attr_name}"] = attr_value[i]
-
-                    run.log(metrics_to_log, step=int(training_metrics.max_timestep[i]))
-
-                    # metric for used for wandb sweep (optional)
-                    # site_rpos = validation_metrics.euclidean_distance.site_rpos[i]
-                    # site_rrotvec = validation_metrics.euclidean_distance.site_rpos[i]
-                    # site_rvel = validation_metrics.euclidean_distance.site_rpos[i]
-                    # run.log({"Metric for Sweep": site_rpos + site_rrotvec + site_rvel},
-                    #         step=int(training_metrics.max_timestep[i]))
-
-        print(f"Time taken to log metrics: {time.time() - t_start}s")
-
-        # run the environment with the trained agent to record video
-        PPOJax.play_policy(env, agent_conf, agent_state, deterministic=True, n_steps=1000, n_envs=20, record=True,
-                           train_state_seed=0)
-        video_file = env.video_file_path
-        run.log({"Agent Video": wandb.Video(video_file)})
-
-        wandb.finish()
-
-    except Exception:
-        traceback.print_exc(file=sys.stderr)
-        raise
+    algorithm.play_policy(
+        env,
+        agent_conf,
+        agent_state,
+        deterministic=True,
+        n_steps=1000,
+        n_envs=20,
+        record=True,
+        train_state_seed=0,
+    )
+    run.log({"Agent Video": wandb.Video(env.video_file_path)})
+    run.finish()
 
 
 if __name__ == "__main__":
-    experiment()
+    main()
