@@ -79,6 +79,13 @@ def test_about_half_of_the_questions_say_right_before_left():
     assert choices == {"left, right or unsure.": 16, "right, left or unsure.": 14}
 
 
+def test_both_questions_ask_qwen_to_look():
+    # With old notes, these words alone can change the answer. So both questions need them.
+    for number in range(30):
+        for question in see.questions(number).values():
+            assert question.splitlines()[-1].startswith("Look at the picture. ")
+
+
 def test_the_order_does_not_give_the_gap_away():
     for left_gap, right_gap in zip(SHOTS[::2], SHOTS[1::2], strict=True):
         assert left_gap.gap != right_gap.gap
