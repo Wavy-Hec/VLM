@@ -1,29 +1,39 @@
 # VLM navigation
 
-A vision-language model tells a robot dog where to walk, using only the robot's camera. It runs in MuJoCo with a Unitree Go2, and there's support for the G1 humanoid too.
+A vision-language model tells a robot dog where to walk, using only the robot's camera. It runs in MuJoCo with a Unitree Go2. The G1 humanoid is in here too, but it can't steer yet and only walks straight ahead.
 
 <img src="docs/go2-camera.gif" width="480" alt="View from the Go2's camera as it walks past a couch and up to a chair">
 
 *What the Go2's camera sees as it walks to a chair. In this clip the direction comes from the simulator, not the VLM.*
 
-There are two parts. A walking policy trained with PPO takes a speed and a heading and moves the legs. Every few steps, Qwen3-VL looks at the camera image and picks the next speed and heading. Neither one is trained on the other.
+There are two parts. Every few steps, Qwen3-VL looks at the camera image and answers a few questions: can it see the target, is something in the way, which way should it turn, and is it close enough to stop. The code turns the answers into a speed and a heading. A walking policy trained with PPO takes those and moves the legs. Neither one is trained on the other.
 
-This started as our ICMLA 2026 paper, [Vision-Language Guided Quadruped Navigation with Reinforcement Learning Control](https://wavy-hec.github.io/PortfolioWebsite/papers/lugo-icmla-2026.pdf). In the paper the target is in view at the start, and the robot stops if it loses sight of it. In this repo I'm working on what comes next, which is searching for something the robot can't see yet.
+This started as our ICMLA 2026 paper, [Vision-Language Guided Quadruped Navigation with Reinforcement Learning Control](https://wavy-hec.github.io/PortfolioWebsite/papers/lugo-icmla-2026.pdf). In the paper the target is in view at the start, and the robot stops if it loses sight of it. In this repo I'm working on what comes next: searching for something the robot can't see yet, and what happens when its memory is wrong. The Qwen model, how often it looks and what counts as success have all changed since the paper, so the numbers don't compare.
 
-## Memory
+## The question
 
-To search, the robot has to remember where it has looked. The question I'm testing is what happens when that memory is wrong, for example because someone moved the chair. My guess is that a memory that only adds things will hurt once the room changes, and that the robot needs to be able to take things back.
+When the robot's notes and its eyes disagree, which does it believe?
 
-The versions below use the same camera, walking policy and commands. Only the memory changes. You pick one with `--predictor`.
+Real dogs have been tested on this. In [one study](https://link.springer.com/article/10.1007/s10071-010-0331-z) they learned to get around a wall through a gap at one end. Then the gap moved to the other end, in plain sight, and 29 of 30 dogs still took the old way. I want to give the robot the same test. Its memory is written notes, so I can change the notes and keep everything else the same.
 
-| `--predictor` | What it remembers |
-|---|---|
-| `twopass` | Nothing. It stops if the target isn't in view |
-| `search` | The last few camera frames |
-| `history`, `history_single` | The last few frames, on some of the passes |
-| `search_structured` | A written list of where it has looked and where it last saw the target |
+The plan is in [docs/gap-test.md](docs/gap-test.md). It isn't built yet.
 
-`search_structured` is the new one. If the robot turns back to where it thinks the target is and it isn't there, that entry gets removed. `--no_invalidation` turns that off and `--memoryless` empties the list, so the two can be compared.
+## What the robot remembers
+
+Every version uses the same camera and walking policy. The questions and the memory change, and a few rules with them. For example, `search` makes smaller turns than `search_structured`. You pick one with `--predictor`.
+
+| `--predictor` | What it remembers | If it can't see the target |
+|---|---|---|
+| `huggingface` (default) | Nothing. Asks everything in one question | Stops |
+| `twopass` | Nothing. Asks about seeing, steering and stopping separately | Stops |
+| `history_single` | The last few frames, otherwise like `huggingface` | Stops |
+| `history` | The last few frames, otherwise like `twopass` | Stops |
+| `search` | The last few frames without the target | Looks around |
+| `search_structured` | Written notes on where it has looked and where it last saw the target | Looks around |
+
+`search_structured` can take a note back. If the robot faces where it last saw the target and it isn't there, that note gets crossed out. `--no_invalidation` turns that off and `--memoryless` keeps the notes blank. Those three differ only in the notes, so they can be compared.
+
+[docs/rules.md](docs/rules.md) has every rule and number: how the robot turns, when it stops and how a run is scored.
 
 ## Setup
 
@@ -32,39 +42,48 @@ conda env create -f environment.yml
 conda activate vlm
 ```
 
-Qwen3-VL-8B-Instruct downloads from Hugging Face the first time you run it.
+Qwen3-VL-8B-Instruct downloads from Hugging Face the first time you run it. [docs/simulator.md](docs/simulator.md) covers the simulator, the setup problems I ran into and the parts that aren't public.
 
 ## Running
 
-Everything runs as a SLURM job:
+The job scripts are for our cluster: SLURM, the `kimq` partition and conda in `~/anaconda3`. An evaluation needs two GPUs, one for the simulator and one for Qwen. Anywhere else, run the `python` command at the end of the script yourself.
+
+Submit jobs from the top folder of the repo. Anything after the script's name is passed on to the Python program.
 
 ```bash
+# one scene, with written notes
+sbatch jobs/evaluate.sh --predictor search_structured --scenarios chair_01
+
+# every scene
+sbatch jobs/evaluate.sh --predictor history --history_size 3
+
 # train the Go2 to walk
-sbatch job_scripts_rl/train_go2.sh
-
-# one search in the kitchen scene, starting with the target out of view
-sbatch job_scripts_vlm/inference_vlm_kitchen_search_structured.sh
-
-# all the scenarios
-sbatch job_scripts_vlm/run_vlm_sweep.sh
+sbatch jobs/train.sh --config-name go2
 ```
 
-Each run saves a video and a `results.json` to `--output_dir`.
+Each evaluation saves a video of every scene and a `results.json` to `outputs/evaluate_<job number>`. Logs go to `logs/`.
+
+The tests run without a GPU or the simulator:
+
+```bash
+pytest
+```
 
 ## Code
 
+In the order I'd read it:
+
 ```
-vlmrl/rl/           training and checking the walking policies
-vlmrl/vlm/          the VLM navigator, evaluation and LoRA fine-tuning
-vlmrl/utils/        scenes, bounding boxes and plots
-job_scripts_rl/     SLURM scripts for training
-job_scripts_vlm/    SLURM scripts for the navigator
-models/             the trained Go2 policy
-docs/               design notes and setup problems I ran into
+vlmrl/vlm/prompts.py        what Qwen is asked
+vlmrl/vlm/navigators.py     what the robot does with the answers, and what it remembers
+vlmrl/vlm/replies.py        reading Qwen's answers
+vlmrl/vlm/qwen.py           running the model
+vlmrl/vlm/evaluate.py       runs the Go2 through the scenes
+vlmrl/vlm/evaluate_g1.py    walks the G1 straight ahead and checks whether it gets there
+vlmrl/scenes.py             finding and loading scenes
+vlmrl/rl/                   training and checking the walking policies
+jobs/                       SLURM scripts
+models/                     the trained Go2 policy, from older settings than go2.yaml
 ```
 
 The simulator is [our fork](https://github.com/jerwng/loco-mujoco) of [loco-mujoco](https://github.com/robfiras/loco-mujoco).
-
-## Where it's at
-
-The walking policy, all the navigators above and the visibility logging work. I still need the script that scores the runs and more scenes that start with the target out of view. After that come scenes where the furniture moves. The full plan is in [docs/task_spec.md](docs/task_spec.md) and [docs/EVAL_SPEC.md](docs/EVAL_SPEC.md).
