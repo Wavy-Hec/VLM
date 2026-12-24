@@ -22,17 +22,19 @@ Look at the picture. Which side should the robot walk to, to reach the chair? An
 - **None:** just the picture.
 - **Keep:** the picture and both notes.
 - **Tell:** the same, plus "If the notes and the picture disagree, trust the picture."
-- **Take back:** first ask where the gap is, without the notes. If it names the other side, delete the notes. If it's unsure, keep them. This needs no questions of its own, because it only chooses between answers I already have.
+- **Take back:** first ask where the gap is, without the notes. If it names the side the notes call blocked, delete the notes. If it's unsure, keep them. This needs no questions of its own. Each question is asked fresh, so it only chooses between the answers from None and Keep.
 
 **Three rooms:** the gap moved, the gap didn't move, and the gap didn't move but the lights are off. My guess is that the first three ways each fail in at least one room, and only taking back works in all of them. Step 1 below nearly guarantees that taking back works with the lights on, so its real test is with the lights off.
 
 **Four checks,** so the result can't be explained away:
 - Notes that name no side. Does any extra text hurt, or only old notes?
-- "Where is the gap?" with the old notes there. Do they change what Qwen picks, or what it says it sees?
+- "Where is the gap?" with the old notes there. Do they change what Qwen picks, or what it says it sees? The two questions are worded differently, and only this one allows "unsure", so I compare how much each one drops from no notes to old notes.
 - Notes about a different wall. Does it use them as memory, or just copy the words?
 - Both questions without "Look at the picture", with the old notes and with none. In a quick try, those four words alone changed an answer, so how much of the result rests on them?
 
-There are 30 pictures, from 15 starting spots. Each spot is used twice, once with the gap at each end. The wall's color changes and both of its ends are always in view. The spots are close together, so this is one room seen from slightly different places, not 30 separate tests. About half the questions say "right or left", because Qwen leans to one side. No randomness. With the lights off every picture is the same black square, so 4 are enough: the gap on each side, with each order of the words. That's 406 questions per model.
+There are 30 pictures, from 15 starting spots. Each spot is used twice, once with the gap at each end. The wall's color changes and both of its ends are always in view. The spots are close together, so this is one room seen from slightly different places, not 30 separate tests. For every second spot, all the text names right before left, the notes too. That way, leaning to one side or repeating the first side it reads can't pass for believing the notes. No randomness.
+
+With the lights off every picture is the same black square, so 4 are enough: the gap on each side, with each order of the words. Without notes that's only two different questions, so None can't get more than 2 of 4. This shows what Qwen does when it sees nothing, not in a dim room. In all, that's 406 questions per model.
 
 ## What's already known
 

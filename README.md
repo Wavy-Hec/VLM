@@ -16,7 +16,7 @@ Can old notes stop a robot from seeing what's in front of it?
 
 Real dogs have been tested on something like this. In [one study](https://link.springer.com/article/10.1007/s10071-010-0331-z) they learned to get around a wall through a gap at one end. Then the gap moved to the other end, in plain sight, and 29 of 30 dogs still took the old way. I want to give the robot the same test. Its memory is written notes, so I can change the notes and keep everything else the same.
 
-The plan is one page: [docs/gap-test.md](docs/gap-test.md). Steps 1 and 2 are built: checking that Qwen can see the gap without any notes, and asking it all the questions with notes. The scoring comes next.
+The plan is one page: [docs/gap-test.md](docs/gap-test.md). Steps 1 and 2 are built: checking that Qwen can see the gap without any notes, and asking it all the questions, with notes and without. The scoring comes next.
 
 ## What the robot remembers
 

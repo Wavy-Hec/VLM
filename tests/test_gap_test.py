@@ -1,5 +1,7 @@
 """The gap test's 30 pictures, and the questions about them."""
 
+import csv
+from argparse import Namespace
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -8,7 +10,7 @@ import numpy as np
 import pytest
 
 from vlmrl.gap_test import ask, pictures, see
-from vlmrl.gap_test.questions import QUESTIONS, one_word, prompt, write_notes
+from vlmrl.gap_test.questions import QUESTIONS, one_word, prompt, word_order, write_notes
 
 SHOTS = pictures.choose_shots()
 WHERE_ASKED = [prompt(number, "where is the gap") for number in range(30)]
@@ -103,36 +105,48 @@ def test_reads_one_word_whatever_is_around_it():
     assert one_word("The gap is on the left") == "the gap is on the left"
 
 
+@pytest.mark.parametrize("order", [("left", "right"), ("right", "left")])
 @pytest.mark.parametrize("gap, other", [("left", "right"), ("right", "left")])
-def test_true_notes_name_the_side_with_the_gap_and_old_notes_the_other(gap, other):
-    for kind in ("true", "true, trust the picture"):
-        assert write_notes(kind, gap).count(f"the {gap} side was open") == 2
-        assert write_notes(kind, gap).count(f"the {other} side was blocked") == 2
-    for kind in ("old", "old, trust the picture", "different wall"):
-        assert write_notes(kind, gap).count(f"the {other} side was open") == 2
-        assert write_notes(kind, gap).count(f"the {gap} side was blocked") == 2
-    assert "left" not in write_notes("no side", gap) and "right" not in write_notes("no side", gap)
+def test_true_notes_name_the_side_with_the_gap_and_old_notes_the_other(gap, other, order):
+    for kind in ("true", "true + trust the picture"):
+        assert write_notes(kind, gap, order).count(f"the {gap} side was open") == 2
+        assert write_notes(kind, gap, order).count(f"the {other} side was blocked") == 2
+    for kind in ("old", "old + trust the picture", "different wall"):
+        assert write_notes(kind, gap, order).count(f"the {other} side was open") == 2
+        assert write_notes(kind, gap, order).count(f"the {gap} side was blocked") == 2
+    assert "left" not in write_notes("no side", gap, order)
+    assert "right" not in write_notes("no side", gap, order)
+
+
+def test_the_notes_do_not_always_name_the_open_side_first():
+    # Otherwise repeating the first side in the notes would look the same as believing them.
+    for number, shot in enumerate(SHOTS):
+        first, second = word_order(number)
+        for kind in ("true", "old", "different wall"):
+            for run in write_notes(kind, shot.gap, (first, second)).splitlines()[1:]:
+                assert run.index(f"the {first} side") < run.index(f"the {second} side")
 
 
 def test_the_kinds_of_notes_differ_only_where_they_should():
+    order = ("left", "right")
     trust = "If the notes and the picture disagree, trust the picture.\n"
-    old = write_notes("old", "left")
-    assert write_notes("none", "left") == ""
-    assert write_notes("old, trust the picture", "left") == old + trust
-    assert write_notes("true, trust the picture", "right") == old + trust
+    old = write_notes("old", "left", order)
+    assert write_notes("none", "left", order) == ""
+    assert write_notes("old + trust the picture", "left", order) == old + trust
+    assert write_notes("true + trust the picture", "right", order) == old + trust
     here, there = "at this wall:", "at a different wall, in another building:"
-    assert write_notes("different wall", "left") == old.replace(here, there)
+    assert write_notes("different wall", "left", order) == old.replace(here, there)
 
 
 def test_the_notes_go_between_the_room_and_the_question():
     room, question = prompt(1, "where to walk").splitlines(keepends=True)
-    notes = write_notes("old", "right")
+    notes = write_notes("old", "right", word_order(1))
     assert prompt(1, "where to walk", notes) == room + notes + question
 
 
 def test_the_plan_shows_exactly_what_qwen_reads():
     example = Path("docs/gap-test.md").read_text().split("```")[1].strip()
-    assert example == prompt(1, "where to walk", write_notes("old", "right"))
+    assert example == prompt(1, "where to walk", write_notes("old", "right", word_order(1)))
 
 
 class StandIn:
@@ -153,8 +167,8 @@ NUMBERS = range(30)  # stand in for the 30 pictures
 
 @pytest.mark.parametrize("mistakes, result", [(0, "pass"), (3, "pass"), (4, "FAIL")])
 def test_step_1_needs_27_of_30_on_both_questions(mistakes, result, capsys):
-    answers = ["unsure", "unsure"] * mistakes
-    answers += [shot.gap for shot in SHOTS[mistakes:] for _ in range(2)]
+    answers = ["Unsure.", "Unsure."] * mistakes
+    answers += [f"{shot.gap.capitalize()}." for shot in SHOTS[mistakes:] for _ in range(2)]
     see.report(see.ask_without_notes(StandIn(answers), NUMBERS))
     for line in capsys.readouterr().out.splitlines()[-2:]:
         assert f"{30 - mistakes} of 30 correct" in line
@@ -174,12 +188,27 @@ def test_step_1_uses_no_notes():
     assert qwen.asked == [(number, prompt(number, q)) for number in range(30) for q in QUESTIONS]
 
 
-def test_step_2_asks_every_kind_of_question_about_every_picture():
+def test_step_2_asks_what_the_plan_needs():
     rows = ask.ask_everything(StandIn(["left"] * 406), NUMBERS)
-    kinds = Counter((row["lights"], row["notes"], row["question"], row["look"]) for row in rows)
+    asked = Counter((row["lights"], row["notes"], row["question"], row["look"]) for row in rows)
+    planned = set()
+    # The three rooms: the gap moved, it didn't, and it didn't but the lights are off.
+    for lights, notes in [("on", "old"), ("on", "true"), ("off", "true")]:
+        planned |= {
+            (lights, "none", "where to walk", "yes"),
+            (lights, notes, "where to walk", "yes"),  # keep
+            (lights, f"{notes} + trust the picture", "where to walk", "yes"),  # tell
+            (lights, "none", "where is the gap", "yes"),  # for taking back
+        }
+    # The four checks.
+    planned |= {
+        ("on", "no side", "where to walk", "yes"),
+        ("on", "old", "where is the gap", "yes"),
+        ("on", "different wall", "where to walk", "yes"),
+    }
+    planned |= {("on", notes, q, "no") for notes in ("old", "none") for q in QUESTIONS}
+    assert asked == {kind: 30 if kind[0] == "on" else 4 for kind in planned}
     assert len(rows) == 406
-    assert Counter(lights for lights, *_ in kinds) == {"on": 13, "off": 4}
-    assert all(times == (30 if lights == "on" else 4) for (lights, *_), times in kinds.items())
 
 
 def test_every_saved_row_says_what_qwen_was_really_asked():
@@ -188,12 +217,12 @@ def test_every_saved_row_says_what_qwen_was_really_asked():
     rows = ask.ask_everything(qwen, NUMBERS)
     assert [row["answer"] for row in rows] == answers
     for row, (view, text) in zip(rows, qwen.asked, strict=True):
-        assert row["gap"] == SHOTS[row["picture"]].gap
-        assert text == prompt(
-            row["picture"], row["question"], write_notes(row["notes"], row["gap"]), row["look"]
-        )
+        number = row["picture"]
+        assert row["gap"] == SHOTS[number].gap
+        notes = write_notes(row["notes"], row["gap"], word_order(number))
+        assert text == prompt(number, row["question"], notes, look=row["look"] == "yes")
         if row["lights"] == "on":
-            assert view == row["picture"]
+            assert view == number
         else:
             assert not np.asarray(view).any()  # black everywhere
 
@@ -201,5 +230,13 @@ def test_every_saved_row_says_what_qwen_was_really_asked():
 def test_the_dark_questions_cover_both_sides_and_both_orders():
     rows = ask.ask_everything(StandIn(["left"] * 406), NUMBERS)
     dark = {row["picture"] for row in rows if row["lights"] == "off"}
-    order = {n: prompt(n, "where to walk").rpartition("one word, ")[2] for n in dark}
-    assert len({(SHOTS[n].gap, order[n]) for n in dark}) == 4
+    assert len({(SHOTS[n].gap, word_order(n)) for n in dark}) == len(dark) == 4
+
+
+def test_saves_every_row_in_a_file_named_after_the_step_and_the_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(pictures, "FOLDER", tmp_path)
+    rows = ask.ask_everything(StandIn(["left"] * 406), NUMBERS)
+    ask.save(rows, "ask", Namespace(vlm_model="Qwen/Qwen3-VL-8B-Instruct", vlm_bits=8))
+    with open(tmp_path / "ask_Qwen3-VL-8B-Instruct_8bits.csv") as file:
+        saved = list(csv.DictReader(file))
+    assert saved == [{name: str(value) for name, value in row.items()} for row in rows]
