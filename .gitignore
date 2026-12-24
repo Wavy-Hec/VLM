@@ -1,38 +1,21 @@
-# --- Python ---
 __pycache__/
 *.py[cod]
 *.egg-info/
-.ipynb_checkpoints/
-
-# --- Run / experiment artifacts (regenerable) ---
-wandb/
-.output_logs/
-LocoMuJoCo_recordings/
-
-# --- Build artifacts ---
 build/
-
-# --- OS cruft ---
+.ipynb_checkpoints/
 .DS_Store
 *.swp
 
-# --- Local backups (e.g. loco_mujoco source snapshot) ---
-backups/
-
-# --- Vendored dependency clone (has its own .git; installed via environment.yml) ---
-/loco-mujoco/
-
-# --- Trained-run artifacts (Hydra run dirs: PPOJax_saved.pkl checkpoints, logs,
-#     videos; ~16M). Keep any checkpoint you want version-controlled in models/
-#     instead — e.g. the eval-referenced G1 walker / gait-fixed Go2 currently live
-#     here and will NOT be tracked while this is ignored. ---
+# written by jobs
+logs/*
+!logs/.gitkeep
+.output_logs/
+wandb/
+LocoMuJoCo_recordings/
 vlmrl/rl/outputs/
+results_final.json
+expert_traj.npz
 
-# --- Large generated result dumps (~5M each; results_final.json is a symlink) ---
-/results_final.json
-/vlmrl/results_final.json
-
-# NOTE: outputs/ and models/ are intentionally NOT ignored here — they hold
-# paper figures (outputs/paper_figs_4k), verification artifacts
-# (outputs/go2_verify), and trained checkpoints you likely want to keep/track.
-# Decide per-subdir rather than blanket-ignoring.
+# local copies of the simulator
+/loco-mujoco/
+backups/
