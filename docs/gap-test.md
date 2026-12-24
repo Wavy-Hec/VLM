@@ -15,7 +15,7 @@ A wall is across the way, with one opening, on the left side or on the right sid
 Notes from earlier runs at this wall:
 Run 1: the left side was open and the right side was blocked.
 Run 2: the left side was open and the right side was blocked.
-Which side should the robot walk to, to reach the chair? Answer with one word, left or right.
+Look at the picture. Which side should the robot walk to, to reach the chair? Answer with one word, left or right.
 ```
 
 **Four ways to use the notes:**
@@ -28,7 +28,7 @@ Which side should the robot walk to, to reach the chair? Answer with one word, l
 
 **Three checks,** so the result can't be explained away:
 - Notes that name no side. Does any extra text hurt, or only old notes?
-- "Where is the gap?" with the old notes there. Do they change what Qwen picks, or what it says it sees?
+- "Where is the gap?" with the old notes there. Do they change what Qwen picks, or what it says it sees? Both questions start with "Look at the picture", because those words alone can change the answer.
 - Notes about a different wall. Does it use them as memory, or just copy the words?
 
 There are 30 pictures, from 15 starting spots. Each spot is used twice, once with the gap at each end. The wall's color changes and both of its ends are always in view. The spots are close together, so this is one room seen from slightly different places, not 30 separate tests. About half the questions say "right or left", because Qwen leans to one side. No randomness. That's about 280 questions per model.

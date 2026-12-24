@@ -24,7 +24,8 @@ WHERE = ROOM + (
     "Look at the picture. On which side is the opening? Answer with one word, {0}, {1} or unsure."
 )
 WALK = ROOM + (
-    "Which side should the robot walk to, to reach the chair? Answer with one word, {0} or {1}."
+    "Look at the picture. Which side should the robot walk to, to reach the chair? "
+    "Answer with one word, {0} or {1}."
 )
 
 
