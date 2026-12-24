@@ -35,7 +35,7 @@ def parse_args():
     add = parser.add_argument
     add("--scenario", default="kitchen_01", help="name of the scene")
     add("--robot", default="go2", choices=sorted(ROBOTS), help="robot that looks")
-    add("--output_dir", help="for the pictures and trace.jsonl, gt_validate_<scene> if left out")
+    add("--output_dir", help="for the pictures and trace.jsonl, named after the scene if left out")
     add("--n_yaws", type=int, default=36, help="angles in a full turn")
     add("--render_size", type=int, default=336, help="width and height of a picture in pixels")
     return parser.parse_args()
@@ -107,7 +107,7 @@ def sweep(model, target_id, n_yaws, size, folder):
 
 def main():
     args = parse_args()
-    folder = args.output_dir or f"gt_validate_{args.scenario}"
+    folder = args.output_dir or f"outputs/check_visibility_{args.scenario}"
     os.makedirs(folder, exist_ok=True)
     model, target_id = load_scene(args.robot, args.scenario)
     trace = sweep(model, target_id, args.n_yaws, args.render_size, folder)

@@ -12,11 +12,6 @@
 #SBATCH --time=06:00:00
 
 set -e
-source "$SLURM_SUBMIT_DIR/jobs/env.sh"
+source "${SLURM_SUBMIT_DIR:-.}/jobs/env.sh"
 
-# The simulator runs on the first GPU and Qwen on the second, so they don't share memory.
-python -m vlmrl.vlm.evaluate_g1 \
-    --agent_path vlmrl/rl/outputs/2026-04-29/17-49-51/PPOJax_saved.pkl \
-    --output_dir "outputs/evaluate_g1_$SLURM_JOB_ID" \
-    --vlm_device cuda:1 \
-    "$@"
+python -m vlmrl.vlm.evaluate_g1 "$@"

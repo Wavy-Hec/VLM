@@ -4,6 +4,7 @@ __pycache__/
 build/
 .ipynb_checkpoints/
 .DS_Store
+.venv/
 *.swp
 
 # written by jobs

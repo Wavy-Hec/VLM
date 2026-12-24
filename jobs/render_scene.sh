@@ -11,6 +11,6 @@
 #SBATCH --time=00:20:00
 
 set -e
-source "$SLURM_SUBMIT_DIR/jobs/env.sh"
+source "${SLURM_SUBMIT_DIR:-.}/jobs/env.sh"
 
 python -m vlmrl.render_scene --width 3840 --height 2160 "$@"

@@ -1,0 +1,24 @@
+# What setup.sh installs on your own computer, at the versions listed in environment.yml.
+
+# our simulator fork: the PyPI release has no Go2 scenes and no heading commands
+loco-mujoco @ git+https://github.com/jerwng/loco-mujoco@d688b72ea4c5f9b37d64251e563f502d1764f5f0
+flax
+hydra-core
+jax  # without CUDA, so the simulator stays on the CPU and Qwen gets the whole GPU
+opencv-python
+pyopengl
+pillow
+
+# Qwen
+accelerate
+bitsandbytes
+torch
+torchvision
+transformers
+
+# training logs, plots and tests
+matplotlib
+pandas
+pytest
+ruff
+wandb

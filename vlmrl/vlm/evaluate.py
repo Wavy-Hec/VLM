@@ -1,6 +1,6 @@
 """Walk the robot to the target in every scene while a navigator steers, and score each walk.
 
-    python -m vlmrl.vlm.evaluate --agent_path models/go2/2026-03-06/15-45-06/PPOJax_saved.pkl
+    python -m vlmrl.vlm.evaluate --scenarios chair_01 --predictor search
 
 Saves a video of each scene and one results.json in --output_dir. The walking policy has to follow a
 speed and a heading. evaluate_g1.py is for the G1 policy that can't.
@@ -24,6 +24,7 @@ from vlmrl.scenes import ROBOTS, choose_scenes, read_scene, robot_in_scene
 from vlmrl.vlm.navigators import make_navigator
 from vlmrl.vlm.qwen import MODEL, Qwen
 
+GO2_POLICY = "models/go2/2026-03-06/15-45-06/PPOJax_saved.pkl"
 FRAME_SIZE = (336, 336)  # pixels
 EPISODE_FIELDS = ["outcome", "reason", "steps", "speed", "dist", "collision", "target_collision"]
 THREE_PROMPTS = ["discrete_heading", "direct_stop"]  # options of every ThreePrompts navigator
@@ -44,10 +45,11 @@ def parse_args():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     add = parser.add_argument
+    folder = f"outputs/evaluate_{datetime.now():%Y%m%d_%H%M%S}"
     add("--robot", default="go2", choices=sorted(ROBOTS), help="robot that walks")
-    add("--agent_path", required=True, help="walking policy trained for that robot (.pkl)")
+    add("--agent_path", default=GO2_POLICY, help="walking policy trained for that robot")
     add("--scenarios", help="names such as chair_01,couch_03, or every scene if left out")
-    add("--output_dir", default="./eval_scenarios_recordings", help="for videos and results.json")
+    add("--output_dir", default=folder, help="for videos and results.json")
     add("--n_steps", type=int, default=500, help="simulation steps per scene")
     add("--seed", type=int, default=0, help="for the simulator, the walking policy and Qwen")
     add("--deterministic", action="store_true", help="walk without noise in the actions")
@@ -72,7 +74,9 @@ def parse_args():
         help="end the walk when the average speed falls below this many meters per second",
     )
     add("--low_velocity_window", type=int, default=100, help="steps in that average, 0 for never")
-    add("--vlm_device", default="cuda:1", help="device that runs Qwen")
+    add("--vlm_model", default=MODEL, help="Qwen model from Hugging Face")
+    add("--vlm_bits", type=int, default=16, choices=[16, 8, 4], help="fewer bits use less memory")
+    add("--vlm_device", help="device that runs Qwen, the last GPU if left out")
     add("--vlm_update_freq", type=int, default=10, help="simulation steps between two looks")
     add("--predictor", default="huggingface", choices=NAVIGATOR_OPTIONS, help="kind of navigator")
     add("--discrete_heading", action="store_true", help="ask for one of five turns, not a number*")
@@ -87,7 +91,8 @@ def parse_args():
 def build_navigator(args):
     settings = {**vars(args), "invalidation": not args.no_invalidation}
     options = {name: settings[name] for name in NAVIGATOR_OPTIONS[args.predictor]}
-    return make_navigator(args.predictor, Qwen(args.vlm_device), **options)
+    qwen = Qwen(args.vlm_device, args.vlm_model, args.vlm_bits)
+    return make_navigator(args.predictor, qwen, **options)
 
 
 def git_commit():
@@ -191,7 +196,6 @@ def main():
     names = choose_scenes(args.robot, args.scenarios)
     metadata = {
         **vars(args),
-        "vlm_model": MODEL,
         "git_commit": git_commit(),
         "total_scenarios": len(names),
     }

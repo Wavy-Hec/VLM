@@ -25,6 +25,7 @@ import re
 import traceback
 from collections import Counter
 from contextlib import contextmanager
+from datetime import datetime
 from functools import partial
 
 import jax
@@ -269,14 +270,14 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Score the G1 walking policy in the G1 scenes.")
     add = parser.add_argument
     add("--agent_path", default="vlmrl/rl/outputs/2026-04-29/17-49-51/PPOJax_saved.pkl")
-    add("--output_dir", default="./eval_g1_imitation_recordings")
+    add("--output_dir", default=f"outputs/evaluate_g1_{datetime.now():%Y%m%d_%H%M%S}")
     add("--n_steps", type=int, default=500, help="simulation steps per scene")
     add("--scenarios", help="comma-separated scene names (default: all of them)")
     add("--seed", type=int, default=0)
     add("--success_distance", type=float, default=1.0, help="meters that count as close")
     add("--vlm", action="store_true", help="let Qwen say when the target is reached")
     add("--vlm_freq", type=int, default=25, help="steps between questions to Qwen")
-    add("--vlm_device", default="cuda:1", help="where Qwen runs")
+    add("--vlm_device", help="where Qwen runs, on the last GPU if left out")
     add("--vlm_search", action="store_true", help="first turn until Qwen sees the target")
     add(
         "--search_yaws",
