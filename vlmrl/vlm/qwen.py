@@ -49,6 +49,7 @@ class Qwen:
         if vary:
             settings = {"do_sample": True, "temperature": 1.0, "top_p": 0.95, "top_k": 20}
         else:
+            # The Nones switch off Qwen's own defaults, which only matter with randomness.
             settings = {"do_sample": False, "temperature": None, "top_p": None, "top_k": None}
         output = self.model.generate(**inputs, max_new_tokens=512, **settings)
         new_tokens = output[0, inputs["input_ids"].shape[1] :]  # what comes after the question

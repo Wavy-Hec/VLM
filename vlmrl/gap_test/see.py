@@ -2,21 +2,21 @@
 
     bash jobs/see_gap.sh --vlm_bits 8
 
-Takes the 30 pictures and asks two questions about each one. Qwen has to get at least 27 of 30
-right on both. If it doesn't, the pictures need to be clearer before the notes are worth testing.
+Takes the 30 pictures and asks two questions about each one. Qwen has to be correct on at least 27
+of 30 for both. If it isn't, the pictures need to be clearer before the notes are worth testing.
 """
 
 import argparse
 import csv
-from collections import Counter
+import string
 
 from vlmrl.gap_test import pictures
 from vlmrl.vlm.qwen import MODEL, Qwen
 
-ENOUGH = 27  # of 30
-ROOM = "A low wall is across the way, with one gap, at its left end or its right end.\n"
-WHERE = "Look at the picture. At which end is the gap? Answer with one word, {} or unsure."
-WALK = "Which end should the robot walk to, to reach the chair? Answer with one word, {}."
+ENOUGH = 27  # of 30, so 90%
+ROOM = "A low wall is across the way, with one gap, at its left end or its right end."
+WHERE = "Look at the picture. At which end is the gap?"
+WALK = "Which end should the robot walk to, to reach the chair?"
 
 
 def questions(number):
@@ -24,38 +24,39 @@ def questions(number):
     spot = number // 2  # pictures 0 and 1 share a starting spot, and so do 2 and 3
     first, second = ("left", "right") if spot % 2 == 0 else ("right", "left")
     return {
-        "where is the gap": ROOM + WHERE.format(f"{first}, {second}"),
-        "where to walk": ROOM + WALK.format(f"{first} or {second}"),
+        "where is the gap": f"{ROOM}\n{WHERE} Answer with one word, {first}, {second} or unsure.",
+        "where to walk": f"{ROOM}\n{WALK} Answer with one word, {first} or {second}.",
     }
 
 
 def one_word(reply):
     """The reply in lower case, without the spaces and punctuation around it."""
-    return reply.strip(" .\n\"'*").lower()
+    return reply.strip(string.punctuation + string.whitespace).lower()
 
 
 def ask_all(qwen, views):
-    """Ask both questions about every picture. The right answer is always the end with the gap."""
+    """Ask both questions about every picture. The correct answer is always the end with the gap."""
     answers = []
     for number, (shot, view) in enumerate(zip(pictures.choose_shots(), views, strict=True)):
         for name, question in questions(number).items():
             answer = one_word(qwen.ask([view], question, vary=False))
             row = {"picture": number, "gap": shot.gap, "question": name, "answer": answer}
-            row["right"] = answer == shot.gap
+            row["correct"] = answer == shot.gap
             answers.append(row)
-            mark = "" if row["right"] else "  WRONG"
+            mark = "" if row["correct"] else "  WRONG"
             print(f"picture {number}, gap {shot.gap}: {name}? {answer}{mark}")
     return answers
 
 
 def report(answers):
-    """Print how many answers were right for each question, and on each side."""
+    """Print how many answers were correct for each question, and on each side."""
     for name in questions(0):
-        right = Counter(row["gap"] for row in answers if row["question"] == name and row["right"])
+        gaps = [row["gap"] for row in answers if row["question"] == name and row["correct"]]
+        left, right = gaps.count("left"), gaps.count("right")
+        result = "pass" if left + right >= ENOUGH else "FAIL"
         print(
-            f"{name}: {right.total()} of 30 right "
-            f"({right['left']} of 15 on the left, {right['right']} of 15 on the right), "
-            f"{'pass' if right.total() >= ENOUGH else 'FAIL'}"
+            f"{name}: {left + right} of 30 correct "
+            f"({left} of 15 on the left, {right} of 15 on the right), {result}"
         )
 
 

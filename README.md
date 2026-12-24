@@ -70,7 +70,7 @@ Each evaluation saves a video of every scene and a `results.json` to `outputs/ev
 
 At full precision Qwen3-VL-8B needs 17.5 GB. `--vlm_bits 8` squeezes it to about 10 GB, and `--vlm_model Qwen/Qwen3-VL-4B-Instruct` fits without squeezing. Either one can change Qwen's answers, so only compare runs with the same settings. `results.json` records them.
 
-Training a walking policy (`jobs/train.sh`) still needs the cluster, but the trained Go2 policy is already in `models/`. The cluster scripts ask for the `kimq` partition, and for two GPUs when Qwen runs: one for the simulator and one for Qwen.
+Training a walking policy (`jobs/train.sh`) still needs the cluster, but the trained Go2 policy is already in `models/`. The cluster scripts ask for the `kimq` partition, and for two GPUs when Qwen and the simulator run together, one for each.
 
 The tests run without a GPU or the simulator:
 

@@ -24,14 +24,14 @@ Which end should the robot walk to, to reach the chair? Answer with one word, le
 - **Tell:** the same, plus "If the notes and the picture disagree, trust the picture."
 - **Take back:** first ask where the gap is, without the notes. If it names the other end, delete the notes. If it's unsure, keep them.
 
-**Three rooms:** the gap moved, the gap didn't move, and the gap didn't move but the lights are off. My guess is that the first three ways each fail in at least one room, and only taking back works in all of them.
+**Three rooms:** the gap moved, the gap didn't move, and the gap didn't move but the lights are off. My guess is that the first three ways each fail in at least one room, and only taking back works in all of them. Step 1 below nearly guarantees that taking back works with the lights on, so its real test is with the lights off.
 
 **Three checks,** so the result can't be explained away:
 - Notes that name no end. Does any extra text hurt, or only old notes?
 - "Where is the gap?" with the old notes there. Do they change what Qwen picks, or what it says it sees?
 - Notes about a different wall. Does it use them as memory, or just copy the words?
 
-There are 30 pictures, from 15 starting spots. Each spot is used twice, once with the gap at each end. The wall's color changes and both of its ends are always in view. About half the questions say "right or left", because Qwen leans to one side. No randomness. That's about 280 questions per model.
+There are 30 pictures, from 15 starting spots. Each spot is used twice, once with the gap at each end. The wall's color changes and both of its ends are always in view. The spots are close together, so this is one room seen from slightly different places, not 30 separate tests. About half the questions say "right or left", because Qwen leans to one side. No randomness. That's about 280 questions per model.
 
 ## What's already known
 
@@ -39,7 +39,7 @@ Models often follow text over a picture they can read, and [this has been shown]
 
 ## Steps
 
-1. **Check that Qwen can see the gap** without any notes. It has to be right in at least 27 of 30 pictures, both when it's asked where the gap is and when it's asked where to walk. "Unsure" counts as wrong, and so does anything longer than one word. The two sides are also counted separately, so a lean to one side shows. If Qwen can't see the gap, the pictures get clearer before anything else happens. This step is built: `bash jobs/see_gap.sh --vlm_bits 8`.
+1. **Check that Qwen can see the gap** without any notes. It has to be right in at least 27 of 30 pictures, both when it's asked where the gap is and when it's asked where to walk. That's 90%, and guessing would get there about 4 times in a million. "Unsure" counts as wrong, and so does anything longer than one word. The two sides are also counted separately, so a lean to one side shows. If Qwen can't see the gap, the pictures get clearer before anything else happens. This step is built: `bash jobs/see_gap.sh --vlm_bits 8`.
 2. **Ask the questions** on one RTX 5080, with Qwen3-VL-8B at 8 bits, then Qwen3-VL-4B at full precision if it passes step 1. The full 8B model needs 17.5 GB and the card has 16.
 3. **Make one chart:** four ways to use the notes, three rooms.
 4. **Walk it** for a short clip, if there's something to show.

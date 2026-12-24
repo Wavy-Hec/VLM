@@ -55,11 +55,9 @@ def choose_shots():
 
 def room(shot):
     """The room and the camera, as MuJoCo XML. A box is given by its middle and half its size."""
-    # The wall touches the closed side of the room and stops short of the other side.
+    # The wall is as wide as the room minus the gap. Moved by half the gap, it touches one side.
+    wall_width = 2 * HALF_WIDTH - GAP
     wall_y = -GAP / 2 if shot.gap == "left" else GAP / 2
-    ahead_x, ahead_y = np.cos(np.radians(shot.turn)), np.sin(np.radians(shot.turn))
-    camera_x = -shot.back + CAMERA_AHEAD * ahead_x
-    camera_y = shot.side + CAMERA_AHEAD * ahead_y
     return f"""
 <mujoco>
   <visual>
@@ -72,8 +70,12 @@ def room(shot):
     <material name="tiles" texture="tiles" texrepeat="24 24"/>
   </asset>
   <worldbody>
-    <camera name="robot" pos="{camera_x} {camera_y} {CAMERA_HEIGHT}" fovy="90"
-            xyaxes="{ahead_y} {-ahead_x} 0 0 0 1"/>
+    <!-- where the robot stands, turned the way it faces. The camera looks straight ahead -->
+    <body pos="{-shot.back} {shot.side} 0" euler="0 0 {shot.turn}">
+      <camera name="robot" pos="{CAMERA_AHEAD} 0 {CAMERA_HEIGHT}" fovy="90" xyaxes="0 -1 0 0 0 1"/>
+    </body>
+
+    <!-- a light from straight above -->
     <light directional="true" dir="0 0 -1" diffuse="0.3 0.3 0.3" castshadow="false"/>
 
     <!-- the robot's side of the room, in gray -->
@@ -82,7 +84,7 @@ def room(shot):
     <geom type="box" pos="0.25 -1.75 0.5" size="2.25 0.05 0.5" rgba="0.55 0.53 0.50 1"/>
 
     <geom name="wall" type="box" pos="{WALL_AWAY} {wall_y} 0.25"
-          size="0.03 {HALF_WIDTH - GAP / 2} 0.25" rgba="{COLORS[shot.color]} 1"/>
+          size="0.03 {wall_width / 2} 0.25" rgba="{COLORS[shot.color]} 1"/>
 
     <!-- the far side, in bright colors so that an open gap looks open -->
     <geom type="box" pos="3.75  0    0  " size="1.25 1.70 0.004" rgba="1.00 0.86 0.45 1"/>
@@ -90,8 +92,7 @@ def room(shot):
     <geom type="box" pos="3.75 -1.75 0.5" size="1.25 0.05 0.5" rgba="1.00 0.86 0.45 1"/>
     <geom type="box" pos="5.05  0    0.5" size="0.05 1.80 0.5" rgba="1 1 1 1"/>
 
-    <!-- the chair: only its back shows above the wall -->
-    <geom type="box" pos="3.7  0    0.45" size="0.20 0.20 0.02" rgba="0.55 0.36 0.20 1"/>
+    <!-- the back of the chair, the only part that shows above the wall -->
     <geom type="box" pos="3.9  0.18 0.45" size="0.02 0.02 0.45" rgba="0.55 0.36 0.20 1"/>
     <geom type="box" pos="3.9 -0.18 0.45" size="0.02 0.02 0.45" rgba="0.55 0.36 0.20 1"/>
     <geom type="box" pos="3.9  0    0.88" size="0.02 0.18 0.03" rgba="0.55 0.36 0.20 1"/>
@@ -117,7 +118,8 @@ def take_pictures():
     for number, shot in enumerate(choose_shots()):
         view = take_picture(shot)
         view.save(FOLDER / f"{number:02d}_{shot.gap}.png")
-        page.paste(view, (number % 6 * SIZE, number // 6 * SIZE))
+        row, column = divmod(number, 6)  # six pictures in a row
+        page.paste(view, (column * SIZE, row * SIZE))
         views.append(view)
     page.save(FOLDER / "all.png")
     print(f"The 30 pictures are in {FOLDER}, and all.png shows them on one page")
