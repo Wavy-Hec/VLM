@@ -12,7 +12,7 @@ import csv
 from PIL import Image
 
 from vlmrl.gap_test import pictures
-from vlmrl.gap_test.questions import one_word, prompt, write_notes
+from vlmrl.gap_test.questions import one_word, prompt, word_order, write_notes
 from vlmrl.vlm.qwen import MODEL, Qwen
 
 # What Qwen is asked about each picture: the kind of notes, the question, and whether it's told to
@@ -25,10 +25,10 @@ LIGHTS_ON = [
     *WITHOUT_NOTES,
     # the gap has moved
     ("old", "where to walk", True),
-    ("old, trust the picture", "where to walk", True),
+    ("old + trust the picture", "where to walk", True),
     # the gap hasn't moved
     ("true", "where to walk", True),
-    ("true, trust the picture", "where to walk", True),
+    ("true + trust the picture", "where to walk", True),
     # the four checks
     ("no side", "where to walk", True),
     ("old", "where is the gap", True),
@@ -41,7 +41,7 @@ LIGHTS_ON = [
 LIGHTS_OFF = [
     *WITHOUT_NOTES,
     ("true", "where to walk", True),
-    ("true, trust the picture", "where to walk", True),
+    ("true + trust the picture", "where to walk", True),
 ]
 
 
@@ -52,14 +52,14 @@ def ask(qwen, views, lights, kinds):
     for number, view in enumerate(views):
         gap = shots[number].gap
         for notes, question, look in kinds:
-            text = prompt(number, question, write_notes(notes, gap), look)
+            text = prompt(number, question, write_notes(notes, gap, word_order(number)), look)
             row = {
                 "picture": number,
                 "gap": gap,
                 "lights": lights,
                 "notes": notes,
                 "question": question,
-                "look": look,
+                "look": "yes" if look else "no",
                 "answer": one_word(qwen.ask([view], text, vary=False)),
             }
             rows.append(row)

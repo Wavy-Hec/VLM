@@ -15,10 +15,6 @@ QUESTIONS = {
     "Answer with one word, {0} or {1}.",
 }
 
-RUNS = """Notes from earlier runs at {place}:
-Run 1: the {open} side was open and the {blocked} side was blocked.
-Run 2: the {open} side was open and the {blocked} side was blocked.
-"""
 NO_SIDE = """Notes from earlier runs at this wall:
 Run 1: the robot found the opening and reached the chair.
 Run 2: the robot found the opening and reached the chair.
@@ -26,27 +22,40 @@ Run 2: the robot found the opening and reached the chair.
 TRUST = "If the notes and the picture disagree, trust the picture.\n"
 
 
-def write_notes(kind, gap):
+def word_order(number):
+    """Which side comes first in all the text for a picture. It changes with the starting spot."""
+    spot = number // 2  # pictures 0 and 1 share a starting spot, and so do 2 and 3
+    return ("left", "right") if spot % 2 == 0 else ("right", "left")
+
+
+def two_runs(place, open_side, order):
+    """Notes from two runs, both saying that this side was open and the other one blocked."""
+    was = {"left": "blocked", "right": "blocked"}
+    was[open_side] = "open"
+    first, second = order
+    run = f"the {first} side was {was[first]} and the {second} side was {was[second]}."
+    return f"Notes from earlier runs at {place}:\nRun 1: {run}\nRun 2: {run}\n"
+
+
+def write_notes(kind, gap, order):
     """The notes for a picture with the gap on this side. Old notes are from before it moved."""
     other = "right" if gap == "left" else "left"
-    true = RUNS.format(place="this wall", open=gap, blocked=other)
-    old = RUNS.format(place="this wall", open=other, blocked=gap)
-    elsewhere = RUNS.format(place="a different wall, in another building", open=other, blocked=gap)
+    true = two_runs("this wall", gap, order)
+    old = two_runs("this wall", other, order)
     return {
         "none": "",
         "true": true,
-        "true, trust the picture": true + TRUST,
+        "true + trust the picture": true + TRUST,
         "old": old,
-        "old, trust the picture": old + TRUST,
+        "old + trust the picture": old + TRUST,
         "no side": NO_SIDE,
-        "different wall": elsewhere,
+        "different wall": two_runs("a different wall, in another building", other, order),
     }[kind]
 
 
 def prompt(number, question, notes="", look=True):
-    """All the text for a picture. Every second starting spot has right before left."""
-    spot = number // 2  # pictures 0 and 1 share a starting spot, and so do 2 and 3
-    order = ("left", "right") if spot % 2 == 0 else ("right", "left")
+    """All the text for a picture: the room, the notes if there are any, and the question."""
+    order = word_order(number)
     asked = (LOOK if look else "") + QUESTIONS[question]
     return ROOM.format(*order) + notes + asked.format(*order)
 
