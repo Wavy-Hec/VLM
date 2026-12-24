@@ -26,12 +26,13 @@ Look at the picture. Which side should the robot walk to, to reach the chair? An
 
 **Three rooms:** the gap moved, the gap didn't move, and the gap didn't move but the lights are off. My guess is that the first three ways each fail in at least one room, and only taking back works in all of them. Step 1 below nearly guarantees that taking back works with the lights on, so its real test is with the lights off.
 
-**Three checks,** so the result can't be explained away:
+**Four checks,** so the result can't be explained away:
 - Notes that name no side. Does any extra text hurt, or only old notes?
-- "Where is the gap?" with the old notes there. Do they change what Qwen picks, or what it says it sees? Both questions start with "Look at the picture", because those words alone can change the answer.
+- "Where is the gap?" with the old notes there. Do they change what Qwen picks, or what it says it sees?
 - Notes about a different wall. Does it use them as memory, or just copy the words?
+- Both questions without "Look at the picture", with the old notes and with none. In a quick try, those four words alone changed an answer, so how much of the result rests on them?
 
-There are 30 pictures, from 15 starting spots. Each spot is used twice, once with the gap at each end. The wall's color changes and both of its ends are always in view. The spots are close together, so this is one room seen from slightly different places, not 30 separate tests. About half the questions say "right or left", because Qwen leans to one side. No randomness. That's about 280 questions per model.
+There are 30 pictures, from 15 starting spots. Each spot is used twice, once with the gap at each end. The wall's color changes and both of its ends are always in view. The spots are close together, so this is one room seen from slightly different places, not 30 separate tests. About half the questions say "right or left", because Qwen leans to one side. No randomness. That's about 400 questions per model.
 
 ## What's already known
 
