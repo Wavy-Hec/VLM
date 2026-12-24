@@ -12,11 +12,11 @@ This started as our ICMLA 2026 paper, [Vision-Language Guided Quadruped Navigati
 
 ## The question
 
-When the robot's notes and its eyes disagree, which does it believe?
+Can old notes stop a robot from seeing what's in front of it?
 
-Real dogs have been tested on this. In [one study](https://link.springer.com/article/10.1007/s10071-010-0331-z) they learned to get around a wall through a gap at one end. Then the gap moved to the other end, in plain sight, and 29 of 30 dogs still took the old way. I want to give the robot the same test. Its memory is written notes, so I can change the notes and keep everything else the same.
+Real dogs have been tested on something like this. In [one study](https://link.springer.com/article/10.1007/s10071-010-0331-z) they learned to get around a wall through a gap at one end. Then the gap moved to the other end, in plain sight, and 29 of 30 dogs still took the old way. I want to give the robot the same test. Its memory is written notes, so I can change the notes and keep everything else the same.
 
-The plan is in [docs/gap-test.md](docs/gap-test.md). It isn't built yet.
+The plan is one page: [docs/gap-test.md](docs/gap-test.md). It isn't built yet.
 
 ## What the robot remembers
 
