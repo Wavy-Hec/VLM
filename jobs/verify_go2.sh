@@ -11,7 +11,7 @@
 #SBATCH --time=00:30:00
 
 set -e
-source "$SLURM_SUBMIT_DIR/jobs/env.sh"
+source "${SLURM_SUBMIT_DIR:-.}/jobs/env.sh"
 
 python -m vlmrl.rl.verify_go2 \
     --path models/go2/2026-03-06/15-45-06/PPOJax_saved.pkl \

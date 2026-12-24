@@ -64,6 +64,7 @@ dependencies:
       - async-timeout==5.0.1
       - attrs==25.3.0
       - av==16.1.0
+      - bitsandbytes==0.51.0
       - certifi==2025.6.15
       - charset-normalizer==3.4.2
       - chex==0.1.89

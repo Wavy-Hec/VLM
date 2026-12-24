@@ -3,21 +3,32 @@
 import numpy as np
 from PIL import Image
 
-MODEL = "Qwen/Qwen3-VL-8B-Instruct"
+MODEL = "Qwen/Qwen3-VL-8B-Instruct"  # needs 17.5 GB at 16 bits
 
 
 class Qwen:
-    def __init__(self, device="cuda:1", name=MODEL):
+    def __init__(self, device=None, name=MODEL, bits=16):
+        """Load a model. At 8 or 4 bits it fits a smaller GPU, but its answers can change."""
         # Slow to load, and only a real run needs them.
         import torch
-        from transformers import AutoModelForImageTextToText, AutoProcessor
+        from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig
 
-        if not torch.cuda.is_available():
-            device = "cpu"
-        print(f"Loading {name} on {device}")
+        if device is None:
+            gpus = torch.cuda.device_count()
+            # With two GPUs, the simulator has the first one to itself.
+            device = f"cuda:{gpus - 1}" if gpus else "cpu"
+        compression = None
+        if bits < 16:
+            compression = BitsAndBytesConfig(
+                load_in_8bit=bits == 8,
+                load_in_4bit=bits == 4,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=torch.bfloat16,
+            )
+        print(f"Loading {name} on {device} at {bits} bits")
         self.processor = AutoProcessor.from_pretrained(name)
         self.model = AutoModelForImageTextToText.from_pretrained(
-            name, dtype=torch.float32 if device == "cpu" else torch.bfloat16, device_map=device
+            name, dtype=torch.bfloat16, device_map=device, quantization_config=compression
         )
 
     def ask(self, images, prompt) -> str:

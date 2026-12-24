@@ -37,31 +37,37 @@ Every version uses the same camera and walking policy. The questions and the mem
 
 ## Setup
 
+**On your own computer** you need an NVIDIA GPU with 16 GB, and Linux or Ubuntu inside Windows (WSL). One command installs everything into `.venv`:
+
 ```bash
-conda env create -f environment.yml
-conda activate vlm
+bash setup.sh
 ```
 
-Qwen3-VL-8B-Instruct downloads from Hugging Face the first time you run it. [docs/simulator.md](docs/simulator.md) covers the simulator, the setup problems I ran into and the parts that aren't public.
+**On our cluster**, use conda. The versions are the same.
+
+```bash
+conda env create -f environment.yml
+```
+
+Qwen3-VL-8B-Instruct downloads from Hugging Face the first time you run it (17.5 GB). [docs/simulator.md](docs/simulator.md) covers the simulator, the setup problems I ran into and the parts that aren't public.
 
 ## Running
 
-The job scripts are for our cluster: SLURM, the `kimq` partition and conda in `~/anaconda3`. An evaluation needs two GPUs, one for the simulator and one for Qwen. Anywhere else, run the `python` command at the end of the script yourself.
-
-Submit jobs from the top folder of the repo. Anything after the script's name is passed on to the Python program.
+The same scripts run in both places, from the top folder of the repo: `bash` on your own computer, `sbatch` on the cluster. Anything after the script's name is passed on to the Python program.
 
 ```bash
-# one scene, with written notes
-sbatch jobs/evaluate.sh --predictor search_structured --scenarios chair_01
+# one scene, with written notes, on a 16 GB GPU
+bash jobs/evaluate.sh --vlm_bits 8 --predictor search_structured --scenarios chair_01
 
-# every scene
+# every scene, on the cluster
 sbatch jobs/evaluate.sh --predictor history --history_size 3
-
-# train the Go2 to walk
-sbatch jobs/train.sh --config-name go2
 ```
 
-Each evaluation saves a video of every scene and a `results.json` to `outputs/evaluate_<job number>`. Logs go to `logs/`.
+Each evaluation saves a video of every scene and a `results.json` to `outputs/evaluate_<date>_<time>`. On the cluster, logs go to `logs/`.
+
+At full precision Qwen3-VL-8B needs 17.5 GB. `--vlm_bits 8` squeezes it to about 10 GB, and `--vlm_model Qwen/Qwen3-VL-4B-Instruct` fits without squeezing. Either one can change Qwen's answers, so only compare runs with the same settings. `results.json` records them.
+
+Training a walking policy (`jobs/train.sh`) still needs the cluster, but the trained Go2 policy is already in `models/`. The cluster scripts ask for the `kimq` partition, and for two GPUs when Qwen runs: one for the simulator and one for Qwen.
 
 The tests run without a GPU or the simulator:
 
@@ -82,7 +88,8 @@ vlmrl/vlm/evaluate.py       runs the Go2 through the scenes
 vlmrl/vlm/evaluate_g1.py    walks the G1 straight ahead and checks whether it gets there
 vlmrl/scenes.py             finding and loading scenes
 vlmrl/rl/                   training and checking the walking policies
-jobs/                       SLURM scripts
+jobs/                       scripts that run all this, on the cluster or your own computer
+setup.sh                    one-time setup on your own computer
 models/                     the trained Go2 policy, from older settings than go2.yaml
 ```
 

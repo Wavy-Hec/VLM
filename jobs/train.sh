@@ -11,7 +11,7 @@
 #SBATCH --time=12:00:00
 
 set -e
-source "$SLURM_SUBMIT_DIR/jobs/env.sh"
+source "${SLURM_SUBMIT_DIR:-.}/jobs/env.sh"
 
 # To upload the training curves: WANDB_MODE=online sbatch jobs/train.sh
 export WANDB_MODE="${WANDB_MODE:-offline}"

@@ -11,8 +11,6 @@
 #SBATCH --time=00:20:00
 
 set -e
-source "$SLURM_SUBMIT_DIR/jobs/env.sh"
+source "${SLURM_SUBMIT_DIR:-.}/jobs/env.sh"
 
-python -m vlmrl.vlm.check_visibility \
-    --output_dir "outputs/check_visibility_$SLURM_JOB_ID" \
-    "$@"
+python -m vlmrl.vlm.check_visibility "$@"

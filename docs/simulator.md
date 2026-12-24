@@ -1,6 +1,6 @@
 # The simulator
 
-The robots, the scenes and the loop that runs an evaluation come from [our fork](https://github.com/jerwng/loco-mujoco) of [loco-mujoco](https://github.com/robfiras/loco-mujoco). `environment.yml` installs it. The version on PyPI won't work, because it has none of the parts below.
+The robots, the scenes and the loop that runs an evaluation come from [our fork](https://github.com/jerwng/loco-mujoco) of [loco-mujoco](https://github.com/robfiras/loco-mujoco). `setup.sh` and `environment.yml` both install it. The version on PyPI won't work, because it has none of the parts below.
 
 ## What the fork adds
 
@@ -19,9 +19,9 @@ A fresh install can't run these, because the parts they need are only in my own 
 
 ## Setup problems
 
-- **Python has to be 3.10.** The cluster has 3.9, so install it with conda.
+- **Python has to be 3.10.** The cluster has 3.9, so conda installs it there. `setup.sh` gets its own copy.
 - **JAX has to be 0.6.0.** With 0.6.2, every reward is 0 and the policy's actions are `nan`.
 - **Leave JAX's compile cache off** (`JAX_COMPILATION_CACHE_DIR`). On a CPU, a second run that loaded its programs from the cache got the physics wrong and the robot barely moved. I haven't tested it on a GPU.
-- **Rendering without a screen needs EGL.** `environment.yml` sets `MUJOCO_GL=egl`.
-- **Saving videos needs `ffmpeg`**, which `environment.yml` installs.
+- **Drawing without a screen** needs `MUJOCO_GL`. `jobs/env.sh` sets it to `egl` on the cluster and to `osmesa` elsewhere, which is slower but doesn't depend on the graphics driver. OSMesa fails inside the conda environment, because conda's C++ library is too old for it.
+- **Saving videos needs `ffmpeg`.** Both setups install it.
 - **An editable install confuses VS Code.** If it can't find `loco_mujoco`, reinstall with `pip install -e . --config-settings editable_mode=strict`.
