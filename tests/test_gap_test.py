@@ -81,24 +81,26 @@ def test_the_order_does_not_give_the_gap_away():
 
 def test_reads_one_word_whatever_is_around_it():
     assert see.one_word(" Left.\n") == "left"
-    assert see.one_word("**right**") == "right"
+    assert see.one_word("**RIGHT!**") == "right"
     assert see.one_word("The gap is on the left") == "the gap is on the left"
 
 
 class StandIn:
-    """Gives these answers in Qwen's place, and insists on being asked without randomness."""
+    """Gives these answers in Qwen's place, and checks what it's asked."""
 
     def __init__(self, answers):
         self.answers = iter(answers)
+        self.asked = iter((n, text) for n in range(30) for text in see.questions(n).values())
 
     def ask(self, images, prompt, vary=True):
-        assert not vary
+        assert (*images, prompt) == next(self.asked), "wrong picture or wrong question"
+        assert not vary, "asked with randomness"
         return next(self.answers)
 
 
 def check(answers, capsys):
     """What the check prints about these 60 answers, one line for each question."""
-    see.report(see.ask_all(StandIn(answers), views=[None] * 30))
+    see.report(see.ask_all(StandIn(answers), views=range(30)))  # numbers in place of pictures
     return capsys.readouterr().out.splitlines()[-2:]
 
 
@@ -107,7 +109,7 @@ def test_needs_27_of_30_on_both_questions(mistakes, result, capsys):
     answers = ["unsure", "unsure"] * mistakes
     answers += [shot.gap for shot in SHOTS[mistakes:] for _ in range(2)]
     for line in check(answers, capsys):
-        assert f"{30 - mistakes} of 30 right" in line
+        assert f"{30 - mistakes} of 30 correct" in line
         assert line.endswith(result)
 
 
