@@ -90,7 +90,7 @@ It runs in the current `vlm` environment with MuJoCo 3.2.7. The arm comes from t
 
 - A compressed copy of the VLM missed 4 of 14 objects in tidy drawers and 5 of 9 in full ones, and never saw one that wasn't there. A second angle found 4 of 4 misses in tidy drawers and 2 of 4 in full ones. The full model has to be measured again.
 - Asked to keep or delete, the VLM changed its answer in 6 of 8 cases when we swapped the order of the options. Asked what it sees, it gave the same answer both ways on 6 of 6 pictures.
-- In full drawers, touch said "still here" in 18 of 20 trials where the object stayed, 4 of 20 where it was nudged, 0 of 20 where it was taken and 3 of 18 where it was swapped. The arm got a firm hold in 156 of 160 tries.
+- In full drawers, touch said "still here" in 24 of 27 trials where the object stayed, 5 of 28 where it was nudged, 0 of 28 where it was taken and 4 of 26 where it was swapped. The arm got a firm hold in 219 of 224 tries.
 - On paper, that would cut mistakes by about half when objects are gone 30% of the time, but only if touch and the camera miss different objects. The first test checks that.
 - Of 80 items we tried, 11 grip reliably: toy rhino, lion, bull, dog, train and school bus, panda figure, pink dog toy, pill bottle, white bottle and lipstick box. The library has 1,030, so 20 is realistic. Mugs and bowls are too wide.
 - Drawers are 26 × 30 cm with walls about 4.5 cm high, and slide out 31 cm. Any less and the hand hits the cabinet lid.
